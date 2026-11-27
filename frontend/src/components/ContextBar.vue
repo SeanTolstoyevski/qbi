@@ -1,187 +1,214 @@
 <script setup>
-import { ref, onMounted, computed } from "vue";
-import { api } from "../api.js";
+import { ref, computed, watch, onMounted } from "vue";
 import { useStore } from "../store.js";
+import { useClusters, envMeta, clusterDisplayName } from "../useClusters.js";
 import Combobox from "./Combobox.vue";
+import ClusterManagerDialog from "./ClusterManagerDialog.vue";
 
-const { state, announce, setConnection, clearConnection } = useStore();
+const { state } = useStore();
+const {
+  loadingCatalog,
+  quickSwitchClusters,
+  formatClusterOptionLabel,
+  refreshCatalog,
+  switchCluster,
+  reconnectCluster,
+  disconnectCluster,
+  addKubeconfigFiles,
+} = useClusters();
 
-const kubeconfig = ref(null); // { path, source, exists }
-const contexts = ref([]);
-const selected = ref("");
-const loading = ref(false);
-const error = ref("");
+const selectedId = ref("");
+const managerOpen = ref(false);
+const manageBtn = ref(null);
 
-const sourceLabel = {
-  explicit: "selected file",
-  env: "KUBECONFIG environment variable",
-  default: "default (~/.kube/config)",
-  none: "none",
-};
+watch(
+  () => state.activeClusterId,
+  (id) => {
+    selectedId.value = id || "";
+  },
+  { immediate: true },
+);
 
-const contextOptions = computed(() =>
-  contexts.value.length === 0
-    ? [{ value: "", label: "No contexts found" }]
-    : contexts.value.map((c) => ({
-        value: c.name,
-        label: c.current ? `${c.name} (current)` : c.name,
+const clusterOptions = computed(() =>
+  state.clusters.length === 0
+    ? [{ value: "", label: "No clusters found" }]
+    : state.clusters.map((c) => ({
+        value: c.id,
+        label: formatClusterOptionLabel(c),
       })),
 );
 
-async function refreshStatus() {
-  try {
-    kubeconfig.value = await api.kubeconfig();
-  } catch (e) {
-    error.value = String(e);
+const isBusy = computed(
+  () => loadingCatalog.value || !!state.switchingClusterId,
+);
+
+async function onSelectCluster(id) {
+  if (!id) return;
+  const ok = await switchCluster(id);
+  if (!ok) {
+    // Keep the combobox aligned with the actually connected cluster on failure.
+    selectedId.value = state.activeClusterId || "";
   }
 }
 
-async function pickFile() {
-  error.value = "";
-  try {
-    const status = await api.selectKubeconfig();
-    kubeconfig.value = status;
-    contexts.value = [];
-    selected.value = "";
-    if (status?.exists) {
-      announce(`Kubeconfig set to ${status.path}.`);
-      await loadContexts();
-    } else if (status?.path) {
-      announce(`Selected file could not be read: ${status.path}.`, "assertive");
-    }
-  } catch (e) {
-    error.value = String(e);
-    announce(`Failed to select kubeconfig: ${error.value}`, "assertive");
-  }
+function focusSwitcher() {
+  document.getElementById("cluster-select")?.focus();
 }
 
-async function loadContexts() {
-  if (!kubeconfig.value?.exists) return;
-  loading.value = true;
-  error.value = "";
-  try {
-    const list = await api.listContexts();
-    contexts.value = list || [];
-    const current = contexts.value.find((c) => c.current);
-    selected.value =
-      selected.value || current?.name || contexts.value[0]?.name || "";
-    announce(`${contexts.value.length} contexts found.`);
-  } catch (e) {
-    error.value = String(e);
-    announce(`Failed to load contexts: ${error.value}`, "assertive");
-  } finally {
-    loading.value = false;
-  }
+function openManager(openerEl) {
+  if (openerEl) manageBtn.value = openerEl;
+  managerOpen.value = true;
 }
 
-async function connect() {
-  if (!selected.value) return;
-  loading.value = true;
-  error.value = "";
-  try {
-    const ctx = await api.connect(selected.value);
-    setConnection(ctx);
-    announce(`Connected to ${ctx.name}.`);
-  } catch (e) {
-    // A failed connect/reconnect must not leave the UI pretending a previous
-    // connection still works: tear it down so every cluster-dependent view
-    // and action is inert until a connect actually succeeds.
-    clearConnection();
-    error.value = String(e);
-    announce(`Failed to connect: ${error.value}`, "assertive");
-  } finally {
-    loading.value = false;
-  }
-}
-
-onMounted(async () => {
-  await refreshStatus();
-
-  if (kubeconfig.value?.exists) {
-    await loadContexts();
-  }
+onMounted(() => {
+  refreshCatalog();
 });
 
-defineExpose({ loadContexts });
+defineExpose({ focusSwitcher, openManager, refreshCatalog });
 </script>
 
 <template>
   <div class="d-flex flex-column gap-2">
     <div class="d-flex align-items-center gap-2 flex-wrap">
-      <button type="button" class="btn btn-outline-primary" @click="pickFile">
-        Open kubeconfig file…
-      </button>
-
-      <p class="mb-0 kubeconfig-chip">
-        <span class="text-body-secondary">Kubeconfig:</span>
-        <template v-if="kubeconfig?.path">
-          <code>{{ kubeconfig.path }}</code>
-          <span class="text-body-secondary">
-            ({{ sourceLabel[kubeconfig.source] || kubeconfig.source }})</span
-          >
-          <span v-if="!kubeconfig.exists" class="badge text-bg-warning ms-1"
-            >not found</span
-          >
-        </template>
-        <span v-else class="text-body-secondary">none selected</span>
-      </p>
-    </div>
-
-    <p
-      v-if="kubeconfig && !kubeconfig.exists"
-      class="mb-0 small text-body-secondary"
-    >
-      No readable kubeconfig yet. Choose one of your <code>.yml</code> files
-      with <strong>Open kubeconfig file…</strong> this is the equivalent of
-      setting <code>KUBECONFIG</code> in the terminal.
-    </p>
-
-    <form
-      v-if="kubeconfig?.exists"
-      class="d-flex align-items-end gap-2 flex-wrap"
-      @submit.prevent="connect"
-    >
-      <div>
-        <label for="context-select" class="form-label mb-1"
-          >Cluster context</label
+      <div class="d-flex align-items-center gap-2 flex-wrap">
+        <label
+          for="cluster-select"
+          class="form-label small text-body-secondary mb-0"
         >
+          Cluster
+        </label>
         <Combobox
-          id="context-select"
-          v-model="selected"
-          :options="contextOptions"
+          id="cluster-select"
+          v-model="selectedId"
+          :options="clusterOptions"
           readonly
-          :disabled="loading || contexts.length === 0"
-          style="min-width: 16rem"
+          :disabled="isBusy || state.clusters.length === 0"
+          placeholder="Select a cluster…"
+          aria-keyshortcuts="Control+K"
+          style="min-width: 17rem"
+          @select="onSelectCluster"
         />
       </div>
 
-      <button
-        type="submit"
-        class="btn btn-primary"
-        :disabled="loading || !selected"
-      >
-        <span
-          v-if="loading"
-          class="spinner-border spinner-border-sm me-1"
-          aria-hidden="true"
-        ></span>
-        {{ state.connected ? "Reconnect" : "Connect" }}
-      </button>
+      <template v-if="state.connected">
+        <button
+          type="button"
+          class="btn btn-sm btn-outline-primary"
+          :disabled="isBusy"
+          @click="reconnectCluster(state.activeClusterId)"
+        >
+          <span
+            v-if="state.switchingClusterId === state.activeClusterId"
+            class="spinner-border spinner-border-sm me-1"
+            aria-hidden="true"
+          ></span>
+          <i v-else class="bi bi-arrow-clockwise me-1" aria-hidden="true"></i>
+          Reconnect
+        </button>
+
+        <button
+          type="button"
+          class="btn btn-sm btn-outline-secondary"
+          :disabled="isBusy"
+          @click="disconnectCluster(state.activeClusterId)"
+        >
+          Disconnect
+        </button>
+      </template>
 
       <button
         type="button"
-        class="btn btn-outline-secondary"
-        :disabled="loading"
-        @click="loadContexts"
+        class="btn btn-sm btn-outline-primary"
+        :disabled="!!state.switchingClusterId"
+        @click="addKubeconfigFiles"
       >
-        Refresh contexts
+        <i class="bi bi-file-earmark-plus me-1" aria-hidden="true"></i>
+        Add kubeconfig…
       </button>
 
-      <p v-if="state.connected" class="mb-0 ms-2 text-success small">
-        Connected to <strong>{{ state.context?.name }}</strong>
-      </p>
-    </form>
+      <button
+        ref="manageBtn"
+        type="button"
+        class="btn btn-sm btn-outline-secondary"
+        @click="managerOpen = true"
+      >
+        <i class="bi bi-diagram-3 me-1" aria-hidden="true"></i>
+        Manage clusters
+        <span
+          v-if="state.clusters.length"
+          class="badge text-bg-secondary ms-1"
+          >{{ state.clusters.length }}</span
+        >
+      </button>
 
-    <p v-if="error" class="mb-0 small text-danger" role="alert">{{ error }}</p>
+      <span
+        v-if="state.switchingClusterId && !state.connected"
+        class="small text-body-secondary d-inline-flex align-items-center gap-1"
+        role="status"
+      >
+        <span
+          class="spinner-border spinner-border-sm"
+          aria-hidden="true"
+        ></span>
+        Connecting…
+      </span>
+    </div>
+
+    <div
+      v-if="quickSwitchClusters.length >= 2"
+      class="cluster-quick-bar d-flex align-items-center gap-1 flex-wrap"
+      role="group"
+      aria-label="Quick-switch clusters"
+    >
+      <button
+        v-for="c in quickSwitchClusters"
+        :key="c.id"
+        type="button"
+        class="btn btn-sm cluster-pill"
+        :class="
+          c.id === state.activeClusterId
+            ? 'btn-primary'
+            : 'btn-outline-secondary'
+        "
+        :aria-pressed="c.id === state.activeClusterId"
+        :disabled="!!state.switchingClusterId"
+        @click="switchCluster(c.id)"
+      >
+        <span
+          v-if="state.switchingClusterId === c.id"
+          class="spinner-border spinner-border-sm me-1"
+          aria-hidden="true"
+        ></span>
+        <i
+          v-else
+          class="bi me-1 cluster-status-dot"
+          :class="c.connected ? 'bi-circle-fill' : 'bi-circle'"
+          aria-hidden="true"
+        ></i>
+        <span>{{ clusterDisplayName(c) }}</span>
+        <span v-if="envMeta(c.environment)" class="visually-hidden"
+          >&nbsp;</span
+        >
+        <span
+          v-if="envMeta(c.environment)"
+          class="badge ms-1"
+          :class="envMeta(c.environment).badgeClass"
+          >{{ envMeta(c.environment).short }}</span
+        >
+        <span class="visually-hidden">
+          {{ c.connected ? ", connected" : ", pinned" }}
+        </span>
+      </button>
+    </div>
+
+    <p v-if="state.clusterError" class="mb-0 small text-danger" role="alert">
+      {{ state.clusterError }}
+    </p>
   </div>
+
+  <ClusterManagerDialog
+    v-if="managerOpen"
+    :opener="manageBtn"
+    @close="managerOpen = false"
+  />
 </template>

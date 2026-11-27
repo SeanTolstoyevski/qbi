@@ -23,27 +23,38 @@ function setNodeYamlBtn(name, el) {
   else delete nodeYamlBtns[name];
 }
 
+let loadSeq = 0;
+
 async function load() {
   if (!state.connected) return;
+  const seq = ++loadSeq;
+  const epoch = state.connectionEpoch;
   loading.value = true;
   error.value = "";
   yamlTarget.value = null;
   try {
     const list = await api.listNodes();
+    if (seq !== loadSeq || epoch !== state.connectionEpoch) return;
     nodes.value = list || [];
     try {
-      nodeMetrics.value = await api.listNodeMetrics();
+      const metrics = await api.listNodeMetrics();
+      if (seq !== loadSeq || epoch !== state.connectionEpoch) return;
+      nodeMetrics.value = metrics;
       metricsError.value = "";
     } catch (e) {
+      if (seq !== loadSeq || epoch !== state.connectionEpoch) return;
       nodeMetrics.value = null;
       metricsError.value = String(e);
     }
     announce(`${nodes.value.length} nodes in the cluster.`);
   } catch (e) {
+    if (seq !== loadSeq || epoch !== state.connectionEpoch) return;
     error.value = String(e);
     announce(`Failed to load nodes: ${error.value}`, "assertive");
   } finally {
-    loading.value = false;
+    if (seq === loadSeq && epoch === state.connectionEpoch) {
+      loading.value = false;
+    }
   }
 }
 
@@ -63,6 +74,13 @@ const filteredNodes = computed(() => {
       n.roles.some((r) => r.toLowerCase().includes(q)),
   );
 });
+
+watch(
+  () => state.activeClusterId,
+  () => {
+    filter.value = "";
+  },
+);
 
 watch(() => [state.connected, state.connectionEpoch], load, {
   immediate: true,

@@ -163,6 +163,38 @@ describe("NodesView - reload after reconnect", () => {
     expect(api.listNodes).toHaveBeenCalledTimes(2);
     w.unmount();
   });
+
+  it("clears the filter and ignores stale responses on cluster switch", async () => {
+    let resolveOld;
+    const w = await mountNodes();
+    await w.find("#node-filter").setValue("node-a");
+
+    api.listNodes.mockImplementationOnce(
+      () =>
+        new Promise((r) => {
+          resolveOld = r;
+        }),
+    );
+    w.vm.load();
+    await nextTick();
+
+    api.listNodes.mockResolvedValueOnce([
+      { ...NODES[0], name: "node-cluster-b" },
+    ]);
+    api.listNodeMetrics.mockResolvedValueOnce(METRICS);
+    setConnection({ id: "cluster-b", name: "ctx-b", namespace: "default" });
+    await flushPromises();
+
+    expect(w.find("#node-filter").element.value).toBe("");
+    expect(w.text()).toContain("node-cluster-b");
+
+    resolveOld([{ ...NODES[0], name: "node-cluster-a-stale" }]);
+    await flushPromises();
+
+    expect(w.text()).toContain("node-cluster-b");
+    expect(w.text()).not.toContain("node-cluster-a-stale");
+    w.unmount();
+  });
 });
 
 describe("NodesView - refresh button", () => {

@@ -4,6 +4,14 @@ import PortForwardPanel from "../components/PortForwardPanel.vue";
 import { api, onEvent } from "../api.js";
 import { useStore } from "../store.js";
 
+const { openURL } = vi.hoisted(() => ({
+  openURL: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock("@wailsio/runtime", () => ({
+  Browser: { OpenURL: openURL },
+}));
+
 vi.mock("../api.js", () => ({
   api: {
     startPortForward: vi.fn(),
@@ -51,7 +59,8 @@ beforeEach(async () => {
   const { resetPortForwards } = await import("../usePortForwards.js");
   resetPortForwards();
 
-  const { announce } = useStore();
+  const { announce, clearConnection } = useStore();
+  clearConnection();
   announce("");
   await new Promise((resolve) => requestAnimationFrame(resolve));
 
@@ -274,6 +283,33 @@ describe("PortForwardPanel - stopping and actions", () => {
     w.unmount();
   });
 
+  it("hides forwards from a different cluster for a pod with the same name and namespace", async () => {
+    useStore().setConnection({
+      id: "cluster-a",
+      name: "shared-ctx",
+      namespace: "default",
+    });
+    api.listPortForwards.mockResolvedValue([
+      {
+        ...ACTIVE,
+        id: "pf-other-cluster",
+        clusterId: "cluster-b",
+        localPort: 5555,
+      },
+      {
+        ...ACTIVE,
+        id: "pf-active-cluster",
+        clusterId: "cluster-a",
+        localPort: 4242,
+      },
+    ]);
+    const w = mountPanel();
+    await flushPromises();
+    expect(w.text()).toContain("127.0.0.1:4242");
+    expect(w.text()).not.toContain("127.0.0.1:5555");
+    w.unmount();
+  });
+
   it("copies the local address", async () => {
     const w = mountPanel();
     await flushPromises();
@@ -291,8 +327,6 @@ describe("PortForwardPanel - stopping and actions", () => {
   });
 
   it("opens the local address in the default browser", async () => {
-    const open = vi.fn();
-    window.runtime.BrowserOpenURL = open;
     const w = mountPanel();
     await flushPromises();
     emitStatus({ ...ACTIVE, state: "starting" });
@@ -302,7 +336,7 @@ describe("PortForwardPanel - stopping and actions", () => {
       .findAll("button")
       .find((b) => b.text().includes("Open in browser"))
       .trigger("click");
-    expect(open).toHaveBeenCalledWith("http://127.0.0.1:4242");
+    expect(openURL).toHaveBeenCalledWith("http://127.0.0.1:4242");
     w.unmount();
   });
 });

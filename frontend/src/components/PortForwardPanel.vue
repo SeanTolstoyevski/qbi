@@ -3,7 +3,7 @@ import { ref, computed, nextTick } from "vue";
 import { api } from "../api.js";
 import { useStore } from "../store.js";
 import { usePortForwards } from "../usePortForwards.js";
-import { BrowserOpenURL } from "../../wailsjs/runtime/runtime.js";
+import { Browser } from "@wailsio/runtime";
 import Combobox from "./Combobox.vue";
 import InlineButton from "./InlineButton.vue";
 import { forwardBadgeClass } from "../statusClasses.js";
@@ -14,12 +14,17 @@ const props = defineProps({
   ports: { type: Array, default: () => [] },
 });
 
-const { announce } = useStore();
+const { state, announce } = useStore();
 const { forwards, stopForward } = usePortForwards();
 
 const podForwards = computed(() =>
   forwards.value.filter(
-    (f) => f.namespace === props.namespace && f.pod === props.pod,
+    (f) =>
+      (!f.clusterId ||
+        !state.activeClusterId ||
+        f.clusterId === state.activeClusterId) &&
+      f.namespace === props.namespace &&
+      f.pod === props.pod,
   ),
 );
 
@@ -82,7 +87,7 @@ async function startForward() {
 }
 
 function openInBrowser(f) {
-  BrowserOpenURL(`http://127.0.0.1:${f.localPort}`);
+  Browser.OpenURL(`http://127.0.0.1:${f.localPort}`)?.catch?.(() => {});
 }
 </script>
 

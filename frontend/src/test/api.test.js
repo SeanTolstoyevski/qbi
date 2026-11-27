@@ -1,111 +1,128 @@
 /*
- * Tests for api.js - the friendly-error choke point over the Wails-generated
- * bindings (frontend/wailsjs).
- *
- * The generated bindings read window.go.main.Service at call time, so tests
- * install throwaway Service objects and assert that raw client-go errors
- * ("Forbidden", "context deadline exceeded") become short, actionable
- * messages for a screen-reader user.
+ * Tests for api.js - the friendly-error choke point over the Wails v3
+ * generated bindings (frontend/bindings/qbi/service.js) and @wailsio/runtime.
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const { serviceMocks, eventsOn } = vi.hoisted(() => ({
+  serviceMocks: {
+    ListPods: vi.fn(),
+    ListNamespaces: vi.fn(),
+    ListNodes: vi.fn(),
+    GetPod: vi.fn(),
+    GetPodMetrics: vi.fn(),
+    ListSecrets: vi.fn(),
+    AcknowledgeWelcome: vi.fn(),
+  },
+  eventsOn: vi.fn(),
+}));
+
+vi.mock("../../bindings/qbi/service.js", async (importOriginal) => {
+  const orig = await importOriginal();
+  return {
+    ...orig,
+    ...serviceMocks,
+  };
+});
+
+vi.mock("@wailsio/runtime", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    Events: {
+      ...actual.Events,
+      On: eventsOn,
+    },
+    Browser: {
+      ...actual.Browser,
+      OpenURL: vi.fn().mockResolvedValue(undefined),
+    },
+  };
+});
+
 import { api, onEvent } from "../api.js";
 
-// Install a fresh Service object with the given methods for one test.
-function installService(methods) {
-  window.go.main.Service = methods;
-}
-
 beforeEach(() => {
-  window.go.main.Service = {};
+  vi.clearAllMocks();
 });
 
 describe("api - friendly error mapping", () => {
   it("maps Forbidden to a permission message", async () => {
-    installService({
-      ListPods: () => Promise.reject(new Error("pods is forbidden")),
-    });
+    serviceMocks.ListPods.mockRejectedValue(new Error("pods is forbidden"));
     await expect(api.listPods("default")).rejects.toThrow(
       "You don't have permission to access this resource.",
     );
   });
 
   it("maps context deadline exceeded to a timeout message", async () => {
-    installService({
-      ListNamespaces: () =>
-        Promise.reject(new Error("context deadline exceeded")),
-    });
+    serviceMocks.ListNamespaces.mockRejectedValue(
+      new Error("context deadline exceeded"),
+    );
     await expect(api.listNamespaces()).rejects.toThrow(
       "The request timed out.",
     );
   });
 
   it("maps connection refused to a connectivity message", async () => {
-    installService({
-      ListNodes: () =>
-        Promise.reject(new Error("dial tcp: connection refused")),
-    });
+    serviceMocks.ListNodes.mockRejectedValue(
+      new Error("dial tcp: connection refused"),
+    );
     await expect(api.listNodes()).rejects.toThrow("Cannot reach the cluster.");
   });
 
   it("maps not found to a deleted-resource message", async () => {
-    installService({
-      GetPod: () => Promise.reject(new Error('pods "x" not found')),
-    });
+    serviceMocks.GetPod.mockRejectedValue(new Error('pods "x" not found'));
     await expect(api.getPod("default", "x")).rejects.toThrow(
       "The resource was not found.",
     );
   });
 
   it("maps metrics-server 'not available yet' to an unavailable-metrics message", async () => {
-    installService({
-      // Real error from metrics-server before its first collection cycle.
-      GetPodMetrics: () =>
-        Promise.reject(new Error("metrics not available yet")),
-    });
+    serviceMocks.GetPodMetrics.mockRejectedValue(
+      new Error("metrics not available yet"),
+    );
     await expect(api.getPodMetrics("default", "x")).rejects.toThrow(
       "Live usage metrics are unavailable",
     );
   });
 
   it("passes through unrecognized errors verbatim", async () => {
-    installService({
-      ListSecrets: () =>
-        Promise.reject(new Error("boom: something unexpected")),
-    });
+    serviceMocks.ListSecrets.mockRejectedValue(
+      new Error("boom: something unexpected"),
+    );
     await expect(api.listSecrets("default")).rejects.toThrow(
       "boom: something unexpected",
     );
   });
 
   it("resolved values pass through unwrapped", async () => {
-    installService({ ListPods: () => Promise.resolve([{ name: "p1" }]) });
+    serviceMocks.ListPods.mockResolvedValue([{ name: "p1" }]);
     await expect(api.listPods("default")).resolves.toEqual([{ name: "p1" }]);
   });
 
   it("acknowledgeWelcome calls the bound AcknowledgeWelcome method", async () => {
-    const fn = vi.fn(() => Promise.resolve());
-    installService({ AcknowledgeWelcome: fn });
+    serviceMocks.AcknowledgeWelcome.mockResolvedValue(undefined);
     await api.acknowledgeWelcome();
-    expect(fn).toHaveBeenCalledTimes(1);
+    expect(serviceMocks.AcknowledgeWelcome).toHaveBeenCalledTimes(1);
   });
 
-  it("rejects with a dev hint when the Wails shell is missing", async () => {
-    delete window.go.main.Service;
-    await expect(api.listPods("default")).rejects.toThrow(
-      "Wails bindings are not available",
-    );
-  });
+  it("onEvent subscribes via Wails v3 Events.On, unwraps ev.data, and unsubscribes", () => {
+    const unsub = vi.fn();
+    let registered;
+    eventsOn.mockImplementation((_name, cb) => {
+      registered = cb;
+      return unsub;
+    });
 
-  it("onEvent subscribes and unsubscribes through the Wails runtime", () => {
-    const off = onEvent("log:x", () => {});
-    // The generated EventsOn binding delegates to EventsOnMultiple.
-    expect(window.runtime.EventsOnMultiple).toHaveBeenCalledWith(
-      "log:x",
-      expect.any(Function),
-      -1,
-    );
+    const handler = vi.fn();
+    const off = onEvent("log:x", handler);
+    expect(eventsOn).toHaveBeenCalledWith("log:x", expect.any(Function));
+
+    registered({ name: "log:x", data: "hello line" });
+    expect(handler).toHaveBeenCalledWith("hello line");
+
     off();
-    expect(window.runtime.EventsOff).toHaveBeenCalledWith("log:x");
+    expect(unsub).toHaveBeenCalledTimes(1);
   });
 });

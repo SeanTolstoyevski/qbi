@@ -1,5 +1,6 @@
-import { onMounted, onUnmounted } from "vue";
+import { onMounted, onUnmounted, watch } from "vue";
 import { onEvent } from "./api.js";
+import { useStore } from "./store.js";
 
 /*
  * Subscribe to a Kubernetes watch event, coalescing bursts into a single
@@ -19,12 +20,28 @@ import { onEvent } from "./api.js";
 const BATCH_WINDOW = 300; // ms to wait for more events before flushing
 
 export function useWatch(eventName, { reload, summarize }) {
+  const { state } = useStore();
   let unsub = () => {};
   let timer = null;
   const events = [];
 
+  watch(
+    () => [state.connectionEpoch, state.activeClusterId],
+    () => {
+      clearTimeout(timer);
+      events.length = 0;
+    },
+  );
+
   onMounted(() => {
     unsub = onEvent(eventName, (ev) => {
+      if (
+        ev?.clusterId &&
+        state.activeClusterId &&
+        ev.clusterId !== state.activeClusterId
+      ) {
+        return;
+      }
       events.push(ev);
       clearTimeout(timer);
       timer = setTimeout(flush, BATCH_WINDOW);

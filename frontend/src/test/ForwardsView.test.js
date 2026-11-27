@@ -63,7 +63,8 @@ beforeEach(async () => {
   // re-subscribes and re-hydrates.
   const { resetPortForwards } = await import("../usePortForwards.js");
   resetPortForwards();
-  const { setExperimental, announce } = useStore();
+  const { setExperimental, announce, clearConnection } = useStore();
+  clearConnection();
   setExperimental(false);
   announce("");
   await flushAnnounce();
@@ -112,6 +113,23 @@ describe("ForwardsView - rows", () => {
     api.listPortForwards.mockResolvedValue([ACTIVE]);
     const w = await mountView(); // subscription hydrates on mount
     expect(w.text()).toContain("127.0.0.1:4242");
+    w.unmount();
+  });
+
+  it("renders forwards from multiple clusters with distinct cluster names", async () => {
+    useStore().setExperimental(true);
+    api.listPortForwards.mockResolvedValue([
+      { ...ACTIVE, id: "pf-a", clusterId: "c1", clusterName: "prod-eu" },
+      { ...OTHER, id: "pf-b", clusterId: "c2", clusterName: "staging-us" },
+    ]);
+    const w = await mountView();
+
+    const headers = w.findAll("thead th").map((th) => th.text().trim());
+    expect(headers).toContain("Cluster");
+    const rows = w.findAll("tbody tr");
+    expect(rows).toHaveLength(2);
+    expect(rows[0].text()).toContain("prod-eu");
+    expect(rows[1].text()).toContain("staging-us");
     w.unmount();
   });
 
@@ -213,6 +231,20 @@ describe("ForwardsView - reconnect", () => {
     // Reconnect: backend tears everything down; the registry is drained.
     api.listPortForwards.mockResolvedValue([]);
     useStore().setConnection({ name: "ctx" });
+    await flushPromises();
+    expect(w.text()).toContain("No active port forwards");
+    w.unmount();
+  });
+
+  it("drops stale rows promptly on disconnect", async () => {
+    useStore().setExperimental(true);
+    useStore().setConnection({ id: "c1", name: "ctx", namespace: "default" });
+    api.listPortForwards.mockResolvedValue([ACTIVE]);
+    const w = await mountView();
+    expect(w.text()).toContain("127.0.0.1:4242");
+
+    api.listPortForwards.mockResolvedValue([]);
+    useStore().clearConnection();
     await flushPromises();
     expect(w.text()).toContain("No active port forwards");
     w.unmount();

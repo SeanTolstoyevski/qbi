@@ -145,4 +145,50 @@ describe("EventsView  refresh button", () => {
     expect(api.listEvents).toHaveBeenCalledTimes(1);
     w.unmount();
   });
+
+  it("clears the filter and ignores stale responses on cluster switch", async () => {
+    let resolveOld;
+    const w = await mountEvents();
+    await w.find("#event-filter").setValue("backoff");
+
+    api.listEvents.mockImplementationOnce(
+      () =>
+        new Promise((r) => {
+          resolveOld = r;
+        }),
+    );
+    w.vm.load();
+
+    api.listEvents.mockResolvedValueOnce([
+      {
+        type: "Normal",
+        reason: "ClusterBEvent",
+        object: "Pod/b",
+        message: "cluster b event",
+        count: 1,
+        lastSeen: "1m",
+      },
+    ]);
+    setConnection({ id: "cluster-b", name: "ctx-b", namespace: "default" });
+    await flushPromises();
+
+    expect(w.find("#event-filter").element.value).toBe("");
+    expect(w.text()).toContain("ClusterBEvent");
+
+    resolveOld([
+      {
+        type: "Warning",
+        reason: "StaleClusterAEvent",
+        object: "Pod/a",
+        message: "stale",
+        count: 1,
+        lastSeen: "5m",
+      },
+    ]);
+    await flushPromises();
+
+    expect(w.text()).toContain("ClusterBEvent");
+    expect(w.text()).not.toContain("StaleClusterAEvent");
+    w.unmount();
+  });
 });

@@ -343,3 +343,70 @@ tbody tr:hover .copy-inline,
     pointer-events: auto;
   }
 }
+
+/* Multi-cluster header environment accents. Always paired with an explicit
+   text badge ("Production", "Staging", "Development", "Local") so color is
+   never the sole indicator. */
+.qba-app-header {
+  border-top: 3px solid transparent;
+}
+.qba-env-header--production {
+  border-top-color: var(--bs-danger);
+}
+.qba-env-header--staging {
+  border-top-color: var(--bs-warning);
+}
+.qba-env-header--development {
+  border-top-color: var(--bs-info);
+}
+.qba-env-header--local {
+  border-top-color: var(--bs-success);
+}
+
+.cluster-quick-bar {
+  padding-top: 0.25rem;
+}
+
+.cluster-pill {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 0.1875rem 0.625rem;
+  font-size: 0.8125rem;
+}
+
+.cluster-status-dot {
+  font-size: 0.5rem;
+  vertical-align: middle;
+}
+
+/* Cluster manager modal — mirrors welcome-backdrop / LogTemplateDialog */
+.cluster-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1055;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  overflow-y: auto;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.cluster-modal-dialog {
+  width: 100%;
+  max-width: 48rem;
+  max-height: calc(100vh - 2rem);
+  display: flex;
+  flex-direction: column;
+  padding: 1.25rem 1.5rem;
+  background: var(--bs-body-bg);
+  color: var(--bs-body-color);
+  border: 1px solid var(--bs-border-color);
+  border-radius: var(--bs-border-radius-lg);
+}
+
+.cluster-modal-body {
+  overflow-y: auto;
+  min-height: 0;
+}

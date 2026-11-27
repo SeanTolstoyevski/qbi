@@ -1,7 +1,7 @@
 <script setup>
 import { ref, onMounted } from "vue";
 import { api } from "../api.js";
-import { BrowserOpenURL } from "../../wailsjs/runtime/runtime.js";
+import { Browser } from "@wailsio/runtime";
 
 const GITHUB_URL = "https://github.com/SeanTolstoyevski/qbi";
 
@@ -30,7 +30,7 @@ function formatBuildTime(raw) {
 
 function openGitHub(e) {
   try {
-    BrowserOpenURL(GITHUB_URL);
+    Browser.OpenURL(GITHUB_URL)?.catch?.(() => {});
     // Only swallow navigation when the runtime actually handled the link.
     e.preventDefault();
   } catch {

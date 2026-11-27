@@ -264,4 +264,57 @@ describe("SecretList — namespace scoping", () => {
     expect(w.findComponent(PanelStub).exists()).toBe(true);
     w.unmount();
   });
+
+  it("closes the detail panel and clears the filter when switching to another cluster with the same namespace", async () => {
+    const w = await mountList();
+    await w.find("#secret-filter").setValue("api");
+    await selectSecret(w, "api-token");
+    expect(w.findComponent(PanelStub).exists()).toBe(true);
+
+    setConnection({ id: "cluster-b", name: "other-ctx", namespace: "default" });
+    await flushPromises();
+
+    expect(w.findComponent(PanelStub).exists()).toBe(false);
+    expect(w.find("#secret-filter").element.value).toBe("");
+    w.unmount();
+  });
+
+  it("closes an open create panel when reconnecting to the same context", async () => {
+    const w = await mountList();
+    await w.find("#secret-create-btn").trigger("click");
+    expect(w.findComponent(PanelStub).exists()).toBe(true);
+
+    setConnection({ name: "test-ctx", namespace: "default" });
+    await flushPromises();
+
+    expect(w.findComponent(PanelStub).exists()).toBe(false);
+    w.unmount();
+  });
+
+  it("ignores stale listSecrets responses from a previous cluster", async () => {
+    let resolveOld;
+    api.listSecrets.mockImplementationOnce(
+      () =>
+        new Promise((r) => {
+          resolveOld = r;
+        }),
+    );
+    const w = mount(SecretList, { attachTo: document.body, global: { stubs } });
+    await flushPromises();
+
+    api.listSecrets.mockResolvedValueOnce([
+      { name: "cluster-b-secret", type: "Opaque", keys: ["k"], age: "1m" },
+    ]);
+    setConnection({ id: "cluster-b", name: "ctx-b", namespace: "default" });
+    await flushPromises();
+    expect(w.text()).toContain("cluster-b-secret");
+
+    resolveOld([
+      { name: "cluster-a-stale", type: "Opaque", keys: ["k"], age: "9d" },
+    ]);
+    await flushPromises();
+    expect(w.text()).toContain("cluster-b-secret");
+    expect(w.text()).not.toContain("cluster-a-stale");
+    w.unmount();
+  });
 });

@@ -12,22 +12,29 @@ const error = ref("");
 const warningsOnly = ref(false);
 const filter = ref("");
 
+let loadSeq = 0;
+
 async function load() {
   if (!state.namespace) return;
+  const seq = ++loadSeq;
+  const epoch = state.connectionEpoch;
+  const ns = state.namespace;
   loading.value = true;
   error.value = "";
   try {
-    const list = await api.listEvents(state.namespace);
+    const list = await api.listEvents(ns);
+    if (seq !== loadSeq || epoch !== state.connectionEpoch) return;
     events.value = list || [];
     const warnings = events.value.filter((e) => e.type === "Warning").length;
-    announce(
-      `${events.value.length} events in ${state.namespace}, ${warnings} warnings.`,
-    );
+    announce(`${events.value.length} events in ${ns}, ${warnings} warnings.`);
   } catch (e) {
+    if (seq !== loadSeq || epoch !== state.connectionEpoch) return;
     error.value = String(e);
     announce(`Failed to load events: ${error.value}`, "assertive");
   } finally {
-    loading.value = false;
+    if (seq === loadSeq && epoch === state.connectionEpoch) {
+      loading.value = false;
+    }
   }
 }
 
@@ -44,6 +51,13 @@ const shown = computed(() => {
     );
   });
 });
+
+watch(
+  () => state.activeClusterId,
+  () => {
+    filter.value = "";
+  },
+);
 
 // Reload on namespace changes and on every (re)connect: reconnecting to the
 // same context leaves the namespace unchanged, so the epoch is what forces

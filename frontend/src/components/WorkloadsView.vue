@@ -99,8 +99,14 @@ function setJobYamlBtn(name, el) {
 const { menuOpen, openMenu, closeMenu, focusTriggerAndAct, onMenuKeydown } =
   useActionMenu(null, { triggerRefs: actionTriggers, menuRefs: menuEls });
 
+let loadSeq = 0;
+let rolloutsSeq = 0;
+
 async function load() {
   if (!state.namespace) return;
+  const seq = ++loadSeq;
+  const epoch = state.connectionEpoch;
+  const ns = state.namespace;
   loading.value = true;
   error.value = "";
   yamlTarget.value = null;
@@ -114,23 +120,28 @@ async function load() {
   menuOpen.value = "";
   try {
     const [wl, jl, cjl] = await Promise.all([
-      api.listWorkloads(state.namespace),
-      api.listJobs(state.namespace),
-      api.listCronJobs(state.namespace),
+      api.listWorkloads(ns),
+      api.listJobs(ns),
+      api.listCronJobs(ns),
     ]);
+    if (seq !== loadSeq || epoch !== state.connectionEpoch) return;
     workloads.value = wl?.workloads || [];
     workloadErrors.value = wl?.errors || [];
     jobs.value = jl || [];
     cronJobs.value = cjl || [];
     await loadRollouts(); // best-effort; a history failure never breaks the tables
+    if (seq !== loadSeq || epoch !== state.connectionEpoch) return;
     announce(
-      `${workloads.value.length} workloads, ${jobs.value.length} jobs, ${cronJobs.value.length} cron jobs, ${rollouts.value.length} recent rollouts in ${state.namespace}.`,
+      `${workloads.value.length} workloads, ${jobs.value.length} jobs, ${cronJobs.value.length} cron jobs, ${rollouts.value.length} recent rollouts in ${ns}.`,
     );
   } catch (e) {
+    if (seq !== loadSeq || epoch !== state.connectionEpoch) return;
     error.value = String(e);
     announce(`Failed to load workloads: ${error.value}`, "assertive");
   } finally {
-    loading.value = false;
+    if (seq === loadSeq && epoch === state.connectionEpoch) {
+      loading.value = false;
+    }
   }
 }
 
@@ -139,6 +150,9 @@ async function load() {
 // filter and caps. Loaded separately so an RBAC denial or slow list degrades
 // to a note instead of failing the whole screen.
 async function loadRollouts() {
+  if (!state.namespace) return;
+  const seq = ++rolloutsSeq;
+  const epoch = state.connectionEpoch;
   rolloutsError.value = "";
   try {
     const hist = await api.history(state.namespace, {
@@ -146,9 +160,11 @@ async function loadRollouts() {
       maxDeployments: Number(maxDeployments.value) || 0,
       revisionsPerDeploy: Number(revisionsPerDeploy.value) || 0,
     });
+    if (seq !== rolloutsSeq || epoch !== state.connectionEpoch) return;
     rollouts.value = hist?.rollouts || [];
     rolloutsTotal.value = hist?.total ?? rollouts.value.length;
   } catch (e) {
+    if (seq !== rolloutsSeq || epoch !== state.connectionEpoch) return;
     rollouts.value = [];
     rolloutsTotal.value = 0;
     rolloutsError.value = String(e);
@@ -419,6 +435,14 @@ function canScale(w) {
   return w.kind === "Deployment" || w.kind === "StatefulSet";
 }
 
+watch(
+  () => state.activeClusterId,
+  () => {
+    clearTimeout(rolloutTimer);
+    rolloutFilter.value = "";
+  },
+);
+
 // Reload on namespace changes and on every (re)connect: reconnecting to the
 // same context leaves the namespace unchanged, so the epoch is what forces
 // the fresh load. load() itself guards on state.namespace.
@@ -570,9 +594,8 @@ defineExpose({ load });
                               : openMenu(`w-${w.kind}-${w.name}`)
                           "
                         >
-                          Actions
-                          <span class="visually-hidden"
-                            >for {{ w.kind }} {{ w.name }}</span
+                          Actions<span class="visually-hidden"
+                            >&nbsp;for {{ w.kind }} {{ w.name }}</span
                           >
                         </button>
 
@@ -864,9 +887,8 @@ defineExpose({ load });
                               : openMenu(`cj-${cj.name}`)
                           "
                         >
-                          Actions
-                          <span class="visually-hidden"
-                            >for cron job {{ cj.name }}</span
+                          Actions<span class="visually-hidden"
+                            >&nbsp;for cron job {{ cj.name }}</span
                           >
                         </button>
 

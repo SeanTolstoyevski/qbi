@@ -1,5 +1,5 @@
-import * as Service from "../wailsjs/go/main/Service.js";
-import { EventsOn, EventsOff } from "../wailsjs/runtime/runtime.js";
+import * as Service from "../bindings/qbi/service.js";
+import { Events } from "@wailsio/runtime";
 
 // Map low-level Go/Kubernetes error strings to short, actionable messages.
 // Raw client-go errors ("Forbidden", "context deadline exceeded") are cryptic
@@ -30,22 +30,12 @@ function friendlyError(e) {
 // Wrap one generated binding so every caller gets friendly errors from this
 // single choke point instead of each component mapping raw strings.
 function wrap(fn) {
-  return (...args) => {
-    // In a plain browser (vite dev without the Wails shell) bindings exist
-    // but would throw a cryptic TypeError on the first call.
-    if (!window.go?.main?.Service) {
-      return Promise.reject(
-        new Error(
-          "Wails bindings are not available. Run the app with `wails dev`.",
-        ),
-      );
-    }
-    return Promise.resolve()
+  return (...args) =>
+    Promise.resolve()
       .then(() => fn(...args))
       .catch((e) => {
         throw new Error(friendlyError(e));
       });
-  };
 }
 
 // camelCase aliases over the generated PascalCase bindings; this is the
@@ -56,6 +46,15 @@ export const api = {
   setKubeconfig: wrap(Service.SetKubeconfig),
   listContexts: wrap(Service.ListContexts),
   connect: wrap(Service.Connect),
+  listKubeconfigSources: wrap(Service.ListKubeconfigSources),
+  addKubeconfigFiles: wrap(Service.AddKubeconfigFiles),
+  addKubeconfigPath: wrap(Service.AddKubeconfigPath),
+  removeKubeconfigSource: wrap(Service.RemoveKubeconfigSource),
+  listClusters: wrap(Service.ListClusters),
+  connectCluster: wrap(Service.ConnectCluster),
+  reconnectCluster: wrap(Service.ReconnectCluster),
+  disconnectCluster: wrap(Service.DisconnectCluster),
+  updateClusterPrefs: wrap(Service.UpdateClusterPrefs),
   listNamespaces: wrap(Service.ListNamespaces),
   deleteNamespace: wrap(Service.DeleteNamespace),
   listNodes: wrap(Service.ListNodes),
@@ -124,11 +123,11 @@ export const api = {
 };
 
 export function onEvent(name, handler) {
-  // Without the Wails shell the generated binding throws; return a no-op
-  // unsubscribe so callers can still pair on/off.
+  // Wails v3 delivers a WailsEvent { name, data, sender } and returns an
+  // unsubscribe function directly. Unwrap ev.data so callers receive the raw
+  // payload.
   try {
-    EventsOn(name, handler);
-    return () => EventsOff(name);
+    return Events.On(name, (ev) => handler(ev?.data));
   } catch {
     return () => {};
   }

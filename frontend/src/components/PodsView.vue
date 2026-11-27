@@ -16,7 +16,12 @@ const filesTarget = ref(null); // { pod, container } for network files
 const panelOpener = ref(null);
 
 watch(
-  () => JSON.stringify([state.context?.name, state.namespace]),
+  () =>
+    JSON.stringify([
+      state.activeClusterId,
+      state.context?.name,
+      state.namespace,
+    ]),
   () => {
     logTarget.value = null;
     detailPod.value = null;

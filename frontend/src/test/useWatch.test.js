@@ -13,6 +13,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { mount } from "@vue/test-utils";
 import { defineComponent, nextTick } from "vue";
 import { useWatch, watchAnnouncement } from "../useWatch.js";
+import { useStore } from "../store.js";
 
 // Handlers registered through the mocked api module, keyed by event name.
 const { listeners } = vi.hoisted(() => ({ listeners: {} }));
@@ -48,6 +49,7 @@ async function mountHost(opts) {
 
 beforeEach(() => {
   Object.keys(listeners).forEach((k) => delete listeners[k]);
+  useStore().clearConnection();
   vi.clearAllMocks();
 });
 
@@ -131,6 +133,81 @@ describe("useWatch — coalescing", () => {
       emit({ type: "ADDED", name: "b" });
       vi.advanceTimersByTime(300);
       expect(reload).toHaveBeenCalledTimes(2);
+      w.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("useWatch — multi-cluster isolation", () => {
+  it("ignores events with a mismatched clusterId when activeClusterId is set", async () => {
+    vi.useFakeTimers();
+    try {
+      const { setConnection } = useStore();
+      setConnection({ id: "cluster-a", name: "ctx-a", namespace: "default" });
+      const reload = vi.fn();
+      const summarize = vi.fn();
+      const w = await mountHost({ reload, summarize });
+      const emit = listeners["watch:pods"];
+
+      emit({ type: "ADDED", name: "stale-pod", clusterId: "cluster-b" });
+      vi.advanceTimersByTime(300);
+
+      expect(reload).not.toHaveBeenCalled();
+      expect(summarize).not.toHaveBeenCalled();
+      w.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("accepts events with matching clusterId or without clusterId", async () => {
+    vi.useFakeTimers();
+    try {
+      const { setConnection } = useStore();
+      setConnection({ id: "cluster-a", name: "ctx-a", namespace: "default" });
+      const reload = vi.fn();
+      const summarize = vi.fn();
+      const w = await mountHost({ reload, summarize });
+      const emit = listeners["watch:pods"];
+
+      emit({ type: "ADDED", name: "pod-1", clusterId: "cluster-a" });
+      emit({ type: "DELETED", name: "pod-2" });
+      vi.advanceTimersByTime(300);
+
+      expect(reload).toHaveBeenCalledOnce();
+      expect(summarize).toHaveBeenCalledOnce();
+      expect(summarize.mock.calls[0][0].map((e) => e.name)).toEqual([
+        "pod-1",
+        "pod-2",
+      ]);
+      w.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("discards buffered events when connectionEpoch bumps before the batch window elapses", async () => {
+    vi.useFakeTimers();
+    try {
+      const { setConnection } = useStore();
+      setConnection({ id: "cluster-a", name: "ctx-a", namespace: "default" });
+      const reload = vi.fn();
+      const summarize = vi.fn();
+      const w = await mountHost({ reload, summarize });
+      const emit = listeners["watch:pods"];
+
+      emit({ type: "ADDED", name: "old-pod", clusterId: "cluster-a" });
+      vi.advanceTimersByTime(150);
+
+      // Switch cluster before the 300ms batch window expires.
+      setConnection({ id: "cluster-b", name: "ctx-b", namespace: "default" });
+      await nextTick();
+      vi.advanceTimersByTime(300);
+
+      expect(reload).not.toHaveBeenCalled();
+      expect(summarize).not.toHaveBeenCalled();
       w.unmount();
     } finally {
       vi.useRealTimers();

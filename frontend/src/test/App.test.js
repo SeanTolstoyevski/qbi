@@ -2,8 +2,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import { nextTick, defineComponent, h } from "vue";
 
-const { nsFocusList } = vi.hoisted(() => ({
+const { nsFocusList, focusSwitcher } = vi.hoisted(() => ({
   nsFocusList: vi.fn(),
+  focusSwitcher: vi.fn(),
 }));
 
 vi.mock("../api.js", () => ({
@@ -34,8 +35,19 @@ const NamespaceListStub = defineComponent({
   },
 });
 
+const ContextBarStub = defineComponent({
+  name: "ContextBarStub",
+  setup() {
+    return { focusSwitcher, openManager: vi.fn() };
+  },
+  render() {
+    return h("div", { class: "context-bar-stub" }, "context-bar");
+  },
+});
+
 const stubs = {
-  ContextBar: true,
+  ContextBar: ContextBarStub,
+  ClusterWelcomePanel: true,
   NamespaceList: NamespaceListStub,
   PodsView: true,
   SecretList: true,
@@ -157,6 +169,34 @@ describe("App - screen shortcuts", () => {
       new KeyboardEvent("keydown", { key: "e", ctrlKey: true }),
     );
     expect(nsFocusList).toHaveBeenCalledTimes(1);
+    w.unmount();
+  });
+
+  it("Ctrl+K focuses the cluster switcher", async () => {
+    const w = mountApp();
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "k", ctrlKey: true }),
+    );
+    expect(focusSwitcher).toHaveBeenCalledTimes(1);
+    w.unmount();
+  });
+});
+
+describe("App - active cluster header indicator", () => {
+  it("shows the active cluster name, environment badge and accent class", async () => {
+    setConnection({
+      id: "file::prod.yaml::default",
+      name: "default",
+      displayName: "Prod EU",
+      environment: "production",
+      serverVersion: "v1.30.0",
+    });
+    const w = mountApp();
+    await nextTick();
+    expect(w.find("header").classes()).toContain("qba-env-header--production");
+    expect(w.find(".cluster-active-indicator").text()).toContain("Prod EU");
+    expect(w.find(".cluster-active-indicator").text()).toContain("Production");
+    expect(w.find(".cluster-active-indicator").text()).toContain("v1.30.0");
     w.unmount();
   });
 });

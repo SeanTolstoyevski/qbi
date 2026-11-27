@@ -234,7 +234,7 @@ describe("NetworkingView — ingresses", () => {
     // Delete inside the detail panel
     const deleteBtn = w
       .findAll("button")
-      .find((b) => b.text().includes("Delete ingress"));
+      .find((b) => /Delete\s+ingress/.test(b.text()));
     await deleteBtn.trigger("click");
     await flushPromises();
     expect(api.deleteIngress).toHaveBeenCalledWith("default", "web");
@@ -271,6 +271,78 @@ describe("NetworkingView — ingresses", () => {
     setNamespace("other");
     await flushPromises();
     expect(w.find('[role="menu"]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it("closes open panels and ignores stale responses on cluster switch with the same namespace", async () => {
+    let resolveOldSvc;
+    let resolveOldIng;
+    api.listIngresses.mockResolvedValue([brokenIngress]);
+    api.getIngressDetail.mockResolvedValue({
+      ingress: brokenIngress,
+      events: [],
+      eventsError: "",
+    });
+    const w = mountView();
+    await flushPromises();
+    await openActions(w);
+    await findBtn(w, "Inspect").trigger("click");
+    await flushPromises();
+    expect(w.text()).toContain("Ingress: web");
+
+    // Trigger a slow reload on cluster A, then switch to cluster B (same namespace).
+    api.listServices.mockImplementationOnce(
+      () =>
+        new Promise((r) => {
+          resolveOldSvc = r;
+        }),
+    );
+    api.listIngresses.mockImplementationOnce(
+      () =>
+        new Promise((r) => {
+          resolveOldIng = r;
+        }),
+    );
+    w.vm.load();
+    await nextTick();
+
+    api.listServices.mockResolvedValueOnce([
+      {
+        name: "svc-cluster-b",
+        type: "ClusterIP",
+        age: "1m",
+        dnsName: "svc-cluster-b.default.svc",
+        clusterIP: "10.0.0.9",
+        ports: [],
+        selector: { app: "b" },
+        endpoints: [],
+      },
+    ]);
+    api.listIngresses.mockResolvedValueOnce([]);
+    setConnection({ id: "cluster-b", name: "ctx-b", namespace: "default" });
+    await flushPromises();
+
+    expect(w.text()).not.toContain("Ingress: web");
+    expect(w.text()).toContain("svc-cluster-b");
+
+    // Stale cluster A response must not overwrite cluster B's services.
+    resolveOldSvc([
+      {
+        name: "svc-cluster-a-stale",
+        type: "ClusterIP",
+        age: "9d",
+        dnsName: "svc-cluster-a-stale.default.svc",
+        clusterIP: "10.0.0.1",
+        ports: [],
+        selector: {},
+        endpoints: [],
+      },
+    ]);
+    resolveOldIng([]);
+    await flushPromises();
+
+    expect(w.text()).toContain("svc-cluster-b");
+    expect(w.text()).not.toContain("svc-cluster-a-stale");
     w.unmount();
   });
 });

@@ -154,4 +154,44 @@ describe("store — setNamespace()", () => {
     );
     expect(stored.staging).toBe("logging");
   });
+
+  it("keeps namespaces separate for two clusters that share the same context name", async () => {
+    const { state, setActiveCluster, setNamespace } = await freshStore();
+    const prodA = { id: "file::prod.yaml::default", name: "default" };
+    const stagingB = { id: "file::staging.yaml::default", name: "default" };
+
+    setActiveCluster(prodA);
+    setNamespace("payments");
+
+    setActiveCluster(stagingB);
+    expect(state.namespace).toBeNull();
+    setNamespace("sandbox");
+
+    setActiveCluster(prodA);
+    expect(state.namespace).toBe("payments");
+
+    setActiveCluster(stagingB);
+    expect(state.namespace).toBe("sandbox");
+  });
+
+  it("syncs activeCluster metadata when setClusters receives updated prefs", async () => {
+    const { state, setActiveCluster, setClusters } = await freshStore();
+    const cluster = {
+      id: "file::prod.yaml::default",
+      name: "default",
+      displayName: "default",
+      environment: "",
+    };
+    setActiveCluster(cluster);
+    setClusters([
+      {
+        ...cluster,
+        alias: "Prod EU",
+        displayName: "Prod EU",
+        environment: "production",
+      },
+    ]);
+    expect(state.activeCluster.displayName).toBe("Prod EU");
+    expect(state.activeCluster.environment).toBe("production");
+  });
 });

@@ -3,6 +3,7 @@ build/
 /frontend/dist/
 /frontend/node_modules/
 frontend/wailsjs/
+frontend/bindings/
 
 # Go
 *.exe

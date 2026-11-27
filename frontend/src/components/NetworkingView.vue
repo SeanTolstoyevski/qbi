@@ -111,7 +111,7 @@ function onIngressEdit(name) {
 }
 
 watch(
-  () => state.namespace,
+  () => [state.namespace, state.connectionEpoch],
   () => {
     inspectTarget.value = null;
     createServiceOpen.value = false;
@@ -163,27 +163,36 @@ async function removeIngress(ing) {
   }
 }
 
+let loadSeq = 0;
+
 async function load() {
   // Nothing may be fetched without a live connection; the view is normally
   // unmounted by then, but stay self-consistent for safety.
   if (!state.connected || !state.namespace) return;
+  const seq = ++loadSeq;
+  const epoch = state.connectionEpoch;
+  const ns = state.namespace;
   loading.value = true;
   error.value = "";
   try {
     const [svc, ing] = await Promise.all([
-      api.listServices(state.namespace),
-      api.listIngresses(state.namespace),
+      api.listServices(ns),
+      api.listIngresses(ns),
     ]);
+    if (seq !== loadSeq || epoch !== state.connectionEpoch) return;
     services.value = svc || [];
     ingresses.value = ing || [];
     announce(
-      `${services.value.length} services and ${ingresses.value.length} ingresses in ${state.namespace}.`,
+      `${services.value.length} services and ${ingresses.value.length} ingresses in ${ns}.`,
     );
   } catch (e) {
+    if (seq !== loadSeq || epoch !== state.connectionEpoch) return;
     error.value = String(e);
     announce(`Failed to load networking: ${error.value}`, "assertive");
   } finally {
-    loading.value = false;
+    if (seq === loadSeq && epoch === state.connectionEpoch) {
+      loading.value = false;
+    }
   }
 }
 
@@ -325,9 +334,8 @@ defineExpose({ load });
                           : openMenu(`svc-${svc.name}`)
                       "
                     >
-                      Actions
-                      <span class="visually-hidden"
-                        >for service {{ svc.name }}</span
+                      Actions<span class="visually-hidden"
+                        >&nbsp;for service {{ svc.name }}</span
                       >
                     </button>
 
@@ -415,8 +423,9 @@ defineExpose({ load });
                 </dd>
 
                 <dt class="col-sm-3">
-                  Endpoints
-                  <span class="visually-hidden">(backing pod IPs)</span>
+                  Endpoints<span class="visually-hidden"
+                    >&nbsp;(backing pod IPs)</span
+                  >
                 </dt>
                 <dd class="col-sm-9 mb-0">
                   <span
@@ -478,9 +487,8 @@ defineExpose({ load });
                           : openMenu(`ing-${ing.name}`)
                       "
                     >
-                      Actions
-                      <span class="visually-hidden"
-                        >for ingress {{ ing.name }}</span
+                      Actions<span class="visually-hidden"
+                        >&nbsp;for ingress {{ ing.name }}</span
                       >
                     </button>
 

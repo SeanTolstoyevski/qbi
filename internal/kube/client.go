@@ -3,6 +3,7 @@ package kube
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"sync"
@@ -28,6 +29,7 @@ type Client struct {
 	rawConfig      clientcmdapi.Config
 	current        string
 	kubeconfigPath string
+	serverVersion  string
 }
 
 // maxListItems caps how many objects a single List call returns. This is a
@@ -68,6 +70,25 @@ func (c *Client) CurrentContext() string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.current
+}
+
+// ServerVersion returns the API server gitVersion reported during Connect
+// (e.g. "v1.30.0"), or empty if not connected or unavailable.
+func (c *Client) ServerVersion() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.serverVersion
+}
+
+// Disconnect clears the active Kubernetes clientset and connection state.
+func (c *Client) Disconnect() {
+	c.mu.Lock()
+	c.clientset = nil
+	c.metrics = nil
+	c.restConfig = nil
+	c.current = ""
+	c.serverVersion = ""
+	c.mu.Unlock()
 }
 
 // loader returns the deferred kubeconfig loader. If an explicit path has been
@@ -154,9 +175,14 @@ func (c *Client) Connect(contextName string) (ContextInfo, error) {
 
 	probeCtx, probeCancel := context.WithTimeout(ctx, 10*time.Second)
 	defer probeCancel()
-	if err := clientset.CoreV1().RESTClient().Get().AbsPath("/version").Do(probeCtx).Error(); err != nil {
+	rawVersion, err := clientset.CoreV1().RESTClient().Get().AbsPath("/version").DoRaw(probeCtx)
+	if err != nil {
 		return ContextInfo{}, fmt.Errorf("cluster reachability check failed: %w", err)
 	}
+	var ver struct {
+		GitVersion string `json:"gitVersion"`
+	}
+	_ = json.Unmarshal(rawVersion, &ver)
 
 	current := contextName
 	if current == "" {
@@ -169,9 +195,11 @@ func (c *Client) Connect(contextName string) (ContextInfo, error) {
 	c.restConfig = restConfig
 	c.rawConfig = raw
 	c.current = current
+	c.serverVersion = ver.GitVersion
+	info := c.contextInfo(current)
 	c.mu.Unlock()
 
-	return c.contextInfo(current), nil
+	return info, nil
 }
 
 // contextInfo builds a ContextInfo for the named context from the raw config.

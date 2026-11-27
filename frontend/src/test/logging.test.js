@@ -1,21 +1,19 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const { logFrontend } = vi.hoisted(() => ({
+  logFrontend: vi.fn(),
+}));
+
+vi.mock("../../bindings/qbi/service.js", () => ({
+  LogFrontend: logFrontend,
+}));
+
 import { forwardError, initErrorForwarding } from "../logging.js";
 
-function mockBackend() {
-  const LogFrontend = vi.fn(() => Promise.resolve());
-  window.go = { main: { Service: { LogFrontend } } };
-  return LogFrontend;
-}
-
 describe("error forwarding", () => {
-  let logFrontend;
-
   beforeEach(() => {
-    logFrontend = mockBackend();
-  });
-
-  afterEach(() => {
-    delete window.go;
+    logFrontend.mockReset();
+    logFrontend.mockResolvedValue(undefined);
   });
 
   it("forwards window error events to the backend", async () => {
@@ -44,15 +42,15 @@ describe("error forwarding", () => {
     );
   });
 
-  it("does nothing when the backend binding is missing", async () => {
-    delete window.go;
+  it("does nothing when the backend binding throws synchronously", () => {
+    logFrontend.mockImplementation(() => {
+      throw new Error("runtime unavailable");
+    });
     expect(() => forwardError("error", "x", "")).not.toThrow();
   });
 
   it("survives a failing backend call", async () => {
-    window.go.main.Service.LogFrontend = vi.fn(() =>
-      Promise.reject(new Error("no binding")),
-    );
+    logFrontend.mockRejectedValue(new Error("no binding"));
     expect(() => forwardError("error", "x", "")).not.toThrow();
     await Promise.resolve();
   });

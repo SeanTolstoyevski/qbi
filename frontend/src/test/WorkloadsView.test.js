@@ -870,4 +870,48 @@ describe("WorkloadsView - refresh button", () => {
     expect(api.listWorkloads).toHaveBeenCalledTimes(1);
     w.unmount();
   });
+
+  it("ignores stale responses and clears rolloutFilter on cluster switch", async () => {
+    let resolveOldWl;
+    api.listWorkloads.mockResolvedValue({ workloads: WL, errors: [] });
+    api.listJobs.mockResolvedValue([]);
+    api.listCronJobs.mockResolvedValue([]);
+    const w = mountView();
+    await flushPromises();
+
+    await w.find("#rollout-filter").setValue("web");
+
+    api.listWorkloads.mockImplementationOnce(
+      () =>
+        new Promise((r) => {
+          resolveOldWl = r;
+        }),
+    );
+    api.listJobs.mockResolvedValueOnce([]);
+    api.listCronJobs.mockResolvedValueOnce([]);
+    w.vm.load();
+    await nextTick();
+
+    api.listWorkloads.mockResolvedValueOnce({
+      workloads: [{ ...WL[0], name: "deploy-cluster-b" }],
+      errors: [],
+    });
+    api.listJobs.mockResolvedValueOnce([]);
+    api.listCronJobs.mockResolvedValueOnce([]);
+    setConnection({ id: "cluster-b", name: "ctx-b", namespace: "default" });
+    await flushPromises();
+
+    expect(w.find("#rollout-filter").element.value).toBe("");
+    expect(w.text()).toContain("deploy-cluster-b");
+
+    resolveOldWl({
+      workloads: [{ ...WL[0], name: "deploy-cluster-a-stale" }],
+      errors: [],
+    });
+    await flushPromises();
+
+    expect(w.text()).toContain("deploy-cluster-b");
+    expect(w.text()).not.toContain("deploy-cluster-a-stale");
+    w.unmount();
+  });
 });
