@@ -6,8 +6,10 @@ import { reactive, readonly } from "vue";
  * library, while still keeping components decoupled from each other.
  */
 
-// Namespace of the last-used selection is remembered per context in
-// localStorage so re-connecting drops the user back where they were.
+// Namespace of the last-used selection is remembered per cluster in
+// localStorage so switching clusters or re-connecting drops the user back
+// where they were. Keyed by canonical cluster ID when present (falling back
+// to context name for legacy single-file entries).
 const NS_KEY = "qba.lastNamespace";
 
 function loadNsMap() {
@@ -18,10 +20,17 @@ function loadNsMap() {
   }
 }
 
-function rememberNamespace(contextName, namespace) {
-  if (!contextName) return;
+function namespaceKey(cluster) {
+  if (!cluster) return "";
+  if (typeof cluster === "string") return cluster;
+  return cluster.id || cluster.name || "";
+}
+
+function rememberNamespace(cluster, namespace) {
+  const key = namespaceKey(cluster);
+  if (!key) return;
   const map = loadNsMap();
-  map[contextName] = namespace;
+  map[key] = namespace;
   try {
     localStorage.setItem(NS_KEY, JSON.stringify(map));
   } catch {
@@ -29,17 +38,28 @@ function rememberNamespace(contextName, namespace) {
   }
 }
 
-function recallNamespace(contextName) {
-  return contextName ? loadNsMap()[contextName] || null : null;
+function recallNamespace(cluster) {
+  if (!cluster) return null;
+  const map = loadNsMap();
+  if (typeof cluster === "string") return map[cluster] || null;
+  if (cluster.id && map[cluster.id]) return map[cluster.id];
+  if (cluster.name && map[cluster.name]) return map[cluster.name];
+  return null;
 }
 
 const state = reactive({
   connected: false,
-  context: null, // ContextInfo
+  context: null, // ClusterInfo or ContextInfo (kept for compatibility)
+  activeCluster: null, // ClusterInfo
+  activeClusterId: "", // canonical cluster ID (or context name fallback)
+  clusters: [], // ClusterInfo[] across all configured kubeconfig sources
+  sources: [], // KubeconfigSource[]
+  switchingClusterId: "", // cluster ID while a connect/switch is in flight
+  clusterError: "", // last cluster switch/connect error
   namespace: null, // string
-  // Monotonic counter bumped on every successful connect. Cluster-data
-  // components watch it so a reconnect to the same context still triggers a
-  // full reload, even though connected/context/namespace values don't change.
+  // Monotonic counter bumped on every successful connect/switch. Cluster-data
+  // components watch it so a switch or reconnect to the same context still
+  // triggers a full reload, even when namespace values happen to match.
   connectionEpoch: 0,
   // The most recent status message, mirrored into an aria-live region so
   // screen readers announce loading/errors without stealing focus.
@@ -79,22 +99,54 @@ function clearFlash() {
 function setConnection(context) {
   state.connected = true;
   state.context = context;
-  // Every successful connect (including reconnects to the same context) bumps
-  // the epoch so cluster-data components reload instead of keeping stale data.
+  state.activeCluster = context;
+  state.activeClusterId = namespaceKey(context);
+  state.clusterError = "";
+  // Every successful connect/switch (including reconnects to the same context)
+  // bumps the epoch so cluster-data components reload instead of keeping stale
+  // data.
   state.connectionEpoch += 1;
-  state.namespace =
-    recallNamespace(context?.name) || context?.namespace || null;
+  state.namespace = recallNamespace(context) || context?.namespace || null;
+}
+
+function setActiveCluster(cluster) {
+  setConnection(cluster);
 }
 
 function clearConnection() {
   state.connected = false;
   state.context = null;
+  state.activeCluster = null;
+  state.activeClusterId = "";
   state.namespace = null;
+}
+
+function setClusters(list) {
+  state.clusters = Array.isArray(list) ? list : [];
+  if (state.activeClusterId) {
+    const match = state.clusters.find((c) => c.id === state.activeClusterId);
+    if (match) {
+      state.activeCluster = match;
+      state.context = match;
+    }
+  }
+}
+
+function setSources(list) {
+  state.sources = Array.isArray(list) ? list : [];
+}
+
+function setSwitchingCluster(clusterId) {
+  state.switchingClusterId = clusterId || "";
+}
+
+function setClusterError(message) {
+  state.clusterError = message || "";
 }
 
 function setNamespace(name) {
   state.namespace = name;
-  rememberNamespace(state.context?.name, name);
+  rememberNamespace(state.activeCluster || state.context, name);
 }
 
 function setAutoRefresh(enabled) {
@@ -112,7 +164,12 @@ export function useStore() {
     flash,
     clearFlash,
     setConnection,
+    setActiveCluster,
     clearConnection,
+    setClusters,
+    setSources,
+    setSwitchingCluster,
+    setClusterError,
     setNamespace,
     setAutoRefresh,
     setExperimental,

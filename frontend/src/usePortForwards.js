@@ -109,9 +109,9 @@ export function usePortForwards() {
     subscribed = true;
     onEvent("portforward:status", onStatus);
     hydrate();
-    // A reconnect tears down every forward server-side without emitting
+    // A reconnect or disconnect tears down forwards server-side without emitting
     // events; rehydrate against the drained registry so stale rows vanish.
-    watch(() => state.connectionEpoch, hydrate);
+    watch(() => [state.connectionEpoch, state.connected], hydrate);
   }
 
   return {

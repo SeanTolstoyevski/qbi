@@ -175,11 +175,19 @@ describe("NamespaceList - delete flow", () => {
     w.unmount();
   });
 
-  it("asks for the exact phrase in the delete modal", async () => {
-    const w = await mountConnected();
+  it("asks for the exact phrase and names the active cluster in the delete modal", async () => {
+    api.listNamespaces.mockResolvedValue(NS);
+    setConnection({
+      id: "prod-id",
+      name: "test-ctx",
+      displayName: "prod-eu",
+      namespace: "default",
+    });
+    const w = await mountList();
     await openDeleteModal(w);
     expect(modal()).not.toBeNull();
     expect(modal().textContent).toContain("default, yes");
+    expect(modal().textContent).toContain("on cluster prod-eu");
     w.unmount();
   });
 
@@ -312,6 +320,50 @@ describe("NamespaceList - delete flow", () => {
     clearConnection();
     await nextTick();
     expect(menu()).toBeNull();
+    w.unmount();
+  });
+
+  it("closes an open menu and delete modal and clears the filter on cluster switch", async () => {
+    api.listNamespaces.mockResolvedValue(NS);
+    setConnection({ id: "cluster-a", name: "ctx-a", namespace: "default" });
+    const w = await mountList();
+
+    await w.find("#ns-filter").setValue("def");
+    await openDeleteModal(w, "default");
+    expect(modal()).not.toBeNull();
+
+    setConnection({ id: "cluster-b", name: "ctx-b", namespace: "default" });
+    await flushPromises();
+    expect(modal()).toBeNull();
+    expect(menu()).toBeNull();
+    expect(w.find("#ns-filter").element.value).toBe("");
+    w.unmount();
+  });
+
+  it("ignores stale namespace responses from a previous cluster", async () => {
+    let resolveClusterA;
+    api.listNamespaces.mockImplementationOnce(
+      () =>
+        new Promise((r) => {
+          resolveClusterA = r;
+        }),
+    );
+    setConnection({ id: "cluster-a", name: "ctx-a", namespace: "default" });
+    const w = mount(NamespaceList, { attachTo: document.body });
+    await nextTick();
+
+    api.listNamespaces.mockResolvedValueOnce([
+      { name: "cluster-b-ns", status: "Active", age: "1d" },
+    ]);
+    setConnection({ id: "cluster-b", name: "ctx-b", namespace: "default" });
+    await flushPromises();
+    expect(w.text()).toContain("cluster-b-ns");
+
+    // Now the slow response from cluster A arrives — it must be ignored.
+    resolveClusterA([{ name: "cluster-a-stale", status: "Active", age: "5d" }]);
+    await flushPromises();
+    expect(w.text()).toContain("cluster-b-ns");
+    expect(w.text()).not.toContain("cluster-a-stale");
     w.unmount();
   });
 });

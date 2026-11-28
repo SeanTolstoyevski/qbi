@@ -305,6 +305,40 @@ describe("PodList - reload after reconnect", () => {
     expect(api.listPods).toHaveBeenCalledTimes(2);
     w.unmount();
   });
+
+  it("clears the filter and ignores stale responses on cluster switch", async () => {
+    let resolveOld;
+    const w = await mountPodList();
+    await w.find("#pod-filter").setValue("web");
+
+    api.listPods.mockImplementationOnce(
+      () =>
+        new Promise((r) => {
+          resolveOld = r;
+        }),
+    );
+    w.vm.load();
+    await nextTick();
+
+    api.listPods.mockResolvedValueOnce([
+      {
+        ...PODS[0],
+        name: "pod-cluster-b",
+      },
+    ]);
+    setConnection({ id: "cluster-b", name: "ctx-b", namespace: "default" });
+    await flushPromises();
+
+    expect(w.find("#pod-filter").element.value).toBe("");
+    expect(w.text()).toContain("pod-cluster-b");
+
+    resolveOld([{ ...PODS[0], name: "pod-cluster-a-stale" }]);
+    await flushPromises();
+
+    expect(w.text()).toContain("pod-cluster-b");
+    expect(w.text()).not.toContain("pod-cluster-a-stale");
+    w.unmount();
+  });
 });
 
 describe("PodList - refresh button", () => {

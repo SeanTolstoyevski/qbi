@@ -9,6 +9,40 @@ type ContextInfo struct {
 	Current   bool   `json:"current"`
 }
 
+// KubeconfigSource describes a single kubeconfig source (the default
+// KUBECONFIG / ~/.kube/config lookup or an explicitly added file) and its
+// inspection status.
+type KubeconfigSource struct {
+	ID           string `json:"id"`           // "default" or cleaned explicit file path
+	Path         string `json:"path"`         // resolved file path(s)
+	Source       string `json:"source"`       // "explicit" | "env" | "default"
+	Exists       bool   `json:"exists"`       // whether Path points at a readable file
+	ContextCount int    `json:"contextCount"` // contexts discovered in this source
+	Error        string `json:"error"`        // parse/read error if any
+}
+
+// ClusterInfo describes a Kubernetes context discovered from a kubeconfig
+// source, enriched with live connection state from the Manager.
+type ClusterInfo struct {
+	ID            string `json:"id"`            // canonical key: "default::<ctx>" or "file::<cleanPath>::<ctx>"
+	Name          string `json:"name"`          // context name from kubeconfig
+	DisplayName   string `json:"displayName"`   // defaults to Name; service layer can override with alias
+	Alias         string `json:"alias"`         // optional user alias (populated by service)
+	Environment   string `json:"environment"`   // "" | "production" | "staging" | "development" | "local" (populated by service)
+	Pinned        bool   `json:"pinned"`        // pinned to quick-switch bar (populated by service)
+	Cluster       string `json:"cluster"`       // kubeconfig cluster name
+	User          string `json:"user"`          // kubeconfig authInfo name
+	Namespace     string `json:"namespace"`     // kubeconfig default namespace
+	Server        string `json:"server"`        // API server URL from kubeconfig
+	SourceID      string `json:"sourceId"`      // "default" or cleaned explicit file path
+	SourcePath    string `json:"sourcePath"`    // human-readable path
+	SourceLabel   string `json:"sourceLabel"`   // basename of explicit file, or "KUBECONFIG" / "~/.kube/config"
+	Current       bool   `json:"current"`       // is current-context in its kubeconfig
+	Connected     bool   `json:"connected"`     // live client open in manager pool
+	Active        bool   `json:"active"`        // currently active cluster
+	ServerVersion string `json:"serverVersion"` // e.g. "v1.30.0" when connected
+}
+
 // NamespaceInfo is a lightweight view of a Kubernetes namespace.
 type NamespaceInfo struct {
 	Name   string `json:"name"`
@@ -105,6 +139,7 @@ type WatchEvent struct {
 	Kind      string `json:"kind"`
 	Name      string `json:"name"`
 	Namespace string `json:"namespace"` // empty for cluster-scoped resources
+	ClusterID string `json:"clusterId,omitempty"`
 }
 
 // SecretDetail contains the contents of a single secret.
@@ -389,13 +424,15 @@ type PodRef struct {
 // the forward failed. LocalPort is always the resolved port (0 becomes a
 // picked free port), so the UI can show 127.0.0.1:LocalPort immediately.
 type PortForwardStatus struct {
-	ID         string `json:"id"`
-	Namespace  string `json:"namespace"`
-	Pod        string `json:"pod"`
-	LocalPort  int    `json:"localPort"`
-	RemotePort int    `json:"remotePort"`
-	State      string `json:"state"`
-	Error      string `json:"error"`
+	ID          string `json:"id"`
+	Namespace   string `json:"namespace"`
+	Pod         string `json:"pod"`
+	LocalPort   int    `json:"localPort"`
+	RemotePort  int    `json:"remotePort"`
+	State       string `json:"state"`
+	Error       string `json:"error"`
+	ClusterID   string `json:"clusterId,omitempty"`
+	ClusterName string `json:"clusterName,omitempty"`
 }
 
 // DeploymentCreate is the user-facing spec for creating a Deployment. The UI

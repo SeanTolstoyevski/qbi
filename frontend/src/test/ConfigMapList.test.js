@@ -158,4 +158,34 @@ describe("ConfigMapList - refresh", () => {
     expect(api.listConfigMaps).toHaveBeenCalledTimes(2);
     w.unmount();
   });
+
+  it("clears the filter and ignores stale responses on cluster switch", async () => {
+    let resolveOld;
+    const w = await mountList();
+    await w.find("#cm-filter").setValue("app");
+
+    api.listConfigMaps.mockImplementationOnce(
+      () =>
+        new Promise((r) => {
+          resolveOld = r;
+        }),
+    );
+    w.vm.load();
+
+    api.listConfigMaps.mockResolvedValueOnce([
+      { name: "cm-cluster-b", keys: ["k"], age: "1m" },
+    ]);
+    setConnection({ id: "cluster-b", name: "ctx-b", namespace: "default" });
+    await flushPromises();
+
+    expect(w.find("#cm-filter").element.value).toBe("");
+    expect(w.text()).toContain("cm-cluster-b");
+
+    resolveOld([{ name: "cm-cluster-a-stale", keys: ["k"], age: "5d" }]);
+    await flushPromises();
+
+    expect(w.text()).toContain("cm-cluster-b");
+    expect(w.text()).not.toContain("cm-cluster-a-stale");
+    w.unmount();
+  });
 });

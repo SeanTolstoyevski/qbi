@@ -1,9 +1,11 @@
 <script setup>
-import { ref, nextTick, watch, onMounted, onUnmounted } from "vue";
+import { ref, computed, nextTick, watch, onMounted, onUnmounted } from "vue";
 import { useStore } from "./store.js";
 import { api } from "./api.js";
 import { usePortForwards } from "./usePortForwards.js";
+import { envMeta, clusterDisplayName } from "./useClusters.js";
 import ContextBar from "./components/ContextBar.vue";
+import ClusterWelcomePanel from "./components/ClusterWelcomePanel.vue";
 import ForwardsView from "./components/ForwardsView.vue";
 import WelcomeWizard from "./components/WelcomeWizard.vue";
 import NamespaceList from "./components/NamespaceList.vue";
@@ -87,6 +89,26 @@ watch(
 );
 
 const namespaceListRef = ref(null); // NamespaceList, for the Ctrl+E shortcut
+const contextBarRef = ref(null); // ContextBar, for Ctrl+K and opening manager
+
+const activeClusterEnv = computed(() =>
+  state.connected ? envMeta(state.activeCluster?.environment) : null,
+);
+const headerEnvClass = computed(() =>
+  activeClusterEnv.value
+    ? `qba-env-header--${state.activeCluster.environment}`
+    : "",
+);
+const activeClusterLabel = computed(() =>
+  clusterDisplayName(state.activeCluster || state.context),
+);
+const connectedClusterCount = computed(
+  () => state.clusters.filter((c) => c.connected).length,
+);
+
+function openClusterManager() {
+  contextBarRef.value?.openManager();
+}
 
 const SECTION_KEY = "qba.section";
 const savedSection = localStorage.getItem(SECTION_KEY);
@@ -128,6 +150,13 @@ function onGlobalKeydown(e) {
     if (list?.listReady) {
       e.preventDefault();
       list.focusList();
+    }
+    return;
+  }
+  if (e.key === "k" || e.key === "K") {
+    if (contextBarRef.value?.focusSwitcher) {
+      e.preventDefault();
+      contextBarRef.value.focusSwitcher();
     }
     return;
   }
@@ -190,11 +219,39 @@ function onTabKeydown(e) {
     :aria-hidden="showWelcome || undefined"
   >
     <div class="app-shell">
-      <header class="border-bottom bg-body-tertiary px-3 py-2">
+      <header
+        class="border-bottom bg-body-tertiary px-3 py-2 qba-app-header"
+        :class="headerEnvClass"
+      >
         <div
           class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2"
         >
-          <h1 class="h5 mb-0">QBI</h1>
+          <div class="d-flex flex-wrap align-items-center gap-2">
+            <h1 class="h5 mb-0">QBI</h1>
+            <span
+              v-if="state.connected && activeClusterLabel"
+              class="cluster-active-indicator d-inline-flex align-items-center gap-1 small"
+            >
+              <span class="text-body-secondary" aria-hidden="true">/</span>
+              <strong>{{ activeClusterLabel }}</strong>
+              <span
+                v-if="activeClusterEnv"
+                class="badge"
+                :class="activeClusterEnv.badgeClass"
+                >{{ activeClusterEnv.label }}</span
+              >
+              <span
+                v-if="state.activeCluster?.serverVersion"
+                class="text-body-secondary"
+                >{{ state.activeCluster.serverVersion }}</span
+              >
+              <span
+                v-if="connectedClusterCount > 1"
+                class="badge text-bg-secondary"
+                >{{ connectedClusterCount }} connected</span
+              >
+            </span>
+          </div>
 
           <div class="d-flex flex-wrap align-items-center gap-2">
             <nav class="header-nav">
@@ -220,7 +277,7 @@ function onTabKeydown(e) {
             </nav>
           </div>
         </div>
-        <ContextBar />
+        <ContextBar ref="contextBarRef" />
       </header>
 
       <div
@@ -250,15 +307,10 @@ function onTabKeydown(e) {
               >
                 Cluster resources
               </h2>
-              <div
+              <ClusterWelcomePanel
                 v-if="!state.connected"
-                class="alert alert-info"
-                role="status"
-              >
-                Select a kubeconfig file with
-                <strong>Open kubeconfig file…</strong>, choose a context, then
-                select <strong>Connect</strong> to begin.
-              </div>
+                @manage="openClusterManager"
+              />
               <NodesView v-else />
             </div>
 
@@ -302,15 +354,10 @@ function onTabKeydown(e) {
               >
                 Namespace resources
               </h2>
-              <div
+              <ClusterWelcomePanel
                 v-if="!state.connected"
-                class="alert alert-info"
-                role="status"
-              >
-                Select a kubeconfig file with
-                <strong>Open kubeconfig file…</strong>, choose a context, then
-                select <strong>Connect</strong> to begin.
-              </div>
+                @manage="openClusterManager"
+              />
               <template v-else>
                 <div
                   v-if="!state.namespace"

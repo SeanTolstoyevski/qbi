@@ -24,20 +24,31 @@ const confirmModalEl = ref(null);
 const typedInputRef = ref(null);
 let confirmModal = null;
 let confirmedDelete = null; // set when the phrase matches; acted on once hidden
+let loadSeq = 0;
+
+const activeClusterLabel = computed(
+  () => state.activeCluster?.displayName || state.context?.name || "",
+);
 
 async function load() {
   if (!state.connected) return;
+  const seq = ++loadSeq;
+  const epoch = state.connectionEpoch;
   loading.value = true;
   error.value = "";
   try {
     const list = await api.listNamespaces();
+    if (seq !== loadSeq || epoch !== state.connectionEpoch) return;
     namespaces.value = list || [];
     announce(`${namespaces.value.length} namespaces loaded.`);
   } catch (e) {
+    if (seq !== loadSeq || epoch !== state.connectionEpoch) return;
     error.value = String(e);
     announce(`Failed to load namespaces: ${error.value}`, "assertive");
   } finally {
-    loading.value = false;
+    if (seq === loadSeq && epoch === state.connectionEpoch) {
+      loading.value = false;
+    }
   }
 }
 
@@ -164,21 +175,31 @@ function copyFromList(value) {
 }
 
 watch(
-  () => [state.connected, state.context?.name, state.connectionEpoch],
-  ([connected, ctxName]) => {
-    if (connected && ctxName) load();
+  () => [
+    state.connected,
+    state.activeClusterId,
+    state.context?.name,
+    state.connectionEpoch,
+  ],
+  ([connected, clusterId, ctxName, epoch], prev) => {
+    const clusterChanged =
+      prev !== undefined && (clusterId !== prev[1] || epoch !== prev[3]);
+    if (!connected || clusterChanged) {
+      if (menuOpen.value) closeMenu(menuOpen.value, { skipFocus: true });
+      if (confirmModal) {
+        confirmedDelete = null;
+        hideConfirmModal();
+      }
+      if (clusterChanged) filter.value = "";
+    }
+    if (!connected) {
+      loadSeq += 1;
+      loading.value = false;
+      return;
+    }
+    if (clusterId || ctxName) load();
   },
   { immediate: true },
-);
-
-watch(
-  () => state.connected,
-  (connected) => {
-    if (!connected) {
-      closeMenu(menuOpen.value, { skipFocus: true });
-      if (confirmModal) hideConfirmModal();
-    }
-  },
 );
 
 onBeforeUnmount(() => {
@@ -277,8 +298,7 @@ defineExpose({ load, listReady, focusList });
         class="qba-ns-menu-item"
         @click="copyFromMenu"
       >
-        Copy name
-        <span class="visually-hidden">{{ menuOpen }}</span>
+        Copy name<span class="visually-hidden">&nbsp;{{ menuOpen }}</span>
       </button>
       <button
         role="menuitem"
@@ -292,8 +312,9 @@ defineExpose({ load, listReady, focusList });
           class="spinner-border spinner-border-sm me-1"
           aria-hidden="true"
         ></span>
-        Delete namespace
-        <span class="visually-hidden">{{ menuOpen }}</span>
+        Delete namespace<span class="visually-hidden"
+          >&nbsp;{{ menuOpen }}</span
+        >
       </button>
     </div>
   </Teleport>
@@ -324,8 +345,11 @@ defineExpose({ load, listReady, focusList });
           <div class="modal-body">
             <p>
               This permanently deletes namespace
-              <strong>{{ pendingDelete }}</strong> and everything inside it.
-              This cannot be undone.
+              <strong>{{ pendingDelete }}</strong
+              ><template v-if="activeClusterLabel">
+                on cluster <strong>{{ activeClusterLabel }}</strong></template
+              >
+              and everything inside it. This cannot be undone.
             </p>
             <p class="mb-1">
               Type <code>{{ pendingDelete }}, yes</code> to confirm:

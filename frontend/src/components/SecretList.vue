@@ -54,12 +54,18 @@ const filterInput = ref(null);
 const detailName = ref(null);
 const creating = ref(false);
 
+let loadSeq = 0;
+
 async function load() {
   if (!state.namespace) return;
+  const seq = ++loadSeq;
+  const epoch = state.connectionEpoch;
+  const ns = state.namespace;
   loading.value = true;
   error.value = "";
   try {
-    const list = await api.listSecrets(state.namespace);
+    const list = await api.listSecrets(ns);
+    if (seq !== loadSeq || epoch !== state.connectionEpoch) return;
     secrets.value = list || [];
     // A refresh (manual or from a watch event) keeps the open detail panel if
     // the secret still exists, and closes it when the secret is gone.
@@ -70,22 +76,31 @@ async function load() {
       detailName.value = null;
       selected.value = null;
     }
-    announce(`${secrets.value.length} secrets in ${state.namespace}.`);
+    announce(`${secrets.value.length} secrets in ${ns}.`);
   } catch (e) {
+    if (seq !== loadSeq || epoch !== state.connectionEpoch) return;
     error.value = String(e);
     announce(`Failed to load secrets: ${error.value}`, "assertive");
   } finally {
-    loading.value = false;
+    if (seq === loadSeq && epoch === state.connectionEpoch) {
+      loading.value = false;
+    }
   }
 }
 
 watch(
-  () => [state.namespace, state.connectionEpoch],
-  async ([ns], prev) => {
-    if (ns !== prev?.[0]) {
+  () => [state.namespace, state.activeClusterId, state.connectionEpoch],
+  async ([ns, clusterId, epoch], prev) => {
+    const nsChanged = prev !== undefined && ns !== prev[0];
+    const clusterChanged = prev !== undefined && clusterId !== prev[1];
+    const epochChanged = prev !== undefined && epoch !== prev[2];
+    if (nsChanged || clusterChanged) {
       detailName.value = null;
       creating.value = false;
       selected.value = null;
+      if (clusterChanged) filter.value = "";
+    } else if (epochChanged) {
+      creating.value = false;
     }
     if (ns) await load();
   },

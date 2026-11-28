@@ -1,4 +1,4 @@
-import { LogFrontend } from "../wailsjs/go/main/Service.js";
+import { LogFrontend } from "../bindings/qbi/service.js";
 
 const MAX_FORWARDED = 100;
 let forwarded = 0;
@@ -6,15 +6,13 @@ let forwarded = 0;
 export function forwardError(level, message, stack) {
   if (forwarded >= MAX_FORWARDED) return;
   try {
-    // Throws synchronously when no Wails shell injected window.go — only
-    // count attempts that actually reached the backend.
     const p = LogFrontend(
       level,
       String(message ?? "").slice(0, 2000),
       String(stack ?? "").slice(0, 4000),
     );
     forwarded += 1;
-    p.catch(() => {});
+    p?.catch?.(() => {});
   } catch {
     // Error reporting must never take the app down with it.
   }

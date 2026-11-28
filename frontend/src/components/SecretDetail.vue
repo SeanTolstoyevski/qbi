@@ -454,7 +454,7 @@ function onKeydown(e) {
                 <span
                   v-if="entry.isBinary && mode !== 'base64'"
                   class="small text-body-secondary ms-1"
-                  >(binary)</span
+                  ><span class="visually-hidden">&nbsp;</span>(binary)</span
                 >
               </td>
               <td class="text-end">

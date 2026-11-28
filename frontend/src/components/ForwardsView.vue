@@ -1,7 +1,7 @@
 <script setup>
 import { useStore } from "../store.js";
 import { usePortForwards } from "../usePortForwards.js";
-import { BrowserOpenURL } from "../../wailsjs/runtime/runtime.js";
+import { Browser } from "@wailsio/runtime";
 import InlineButton from "./InlineButton.vue";
 import { forwardBadgeClass } from "../statusClasses.js";
 
@@ -11,7 +11,7 @@ const { state } = useStore();
 const { forwards, stopForward } = usePortForwards();
 
 function openInBrowser(f) {
-  BrowserOpenURL(`http://127.0.0.1:${f.localPort}`);
+  Browser.OpenURL(`http://127.0.0.1:${f.localPort}`)?.catch?.(() => {});
 }
 </script>
 
@@ -35,6 +35,7 @@ function openInBrowser(f) {
         <tr>
           <th scope="col">Local address</th>
           <th scope="col">Target</th>
+          <th scope="col">Cluster</th>
           <th scope="col">Namespace</th>
           <th scope="col">Status</th>
           <th scope="col">
@@ -55,6 +56,14 @@ function openInBrowser(f) {
           </td>
           <td>
             <code>{{ f.pod }}:{{ f.remotePort }}</code>
+          </td>
+          <td>
+            {{
+              f.clusterName ||
+              state.activeCluster?.displayName ||
+              state.context?.name ||
+              "—"
+            }}
           </td>
           <td>{{ f.namespace }}</td>
           <td>

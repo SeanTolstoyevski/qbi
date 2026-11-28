@@ -10,6 +10,7 @@ const props = defineProps({
   disabled: { type: Boolean, default: false },
   placeholder: { type: String, default: "" },
   ariaLabel: { type: String, default: "" },
+  ariaKeyshortcuts: { type: String, default: "" },
 });
 
 const emit = defineEmits(["update:modelValue", "select"]);
@@ -239,6 +240,7 @@ function onBlur() {
       class="form-control form-control-sm"
       :class="{ 'qba-combobox-open': open, 'qba-combobox-readonly': readonly }"
       :aria-label="ariaLabel || undefined"
+      :aria-keyshortcuts="ariaKeyshortcuts || undefined"
       aria-autocomplete="list"
       aria-haspopup="listbox"
       :aria-expanded="open"

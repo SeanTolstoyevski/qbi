@@ -118,7 +118,7 @@ async function toggleExperimental() {
           Auto-refresh<span aria-hidden="true"
             >: {{ state.autoRefresh ? "On" : "Off" }}</span
           >
-          <span v-if="saving" class="visually-hidden"> — saving…</span>
+          <span v-if="saving" class="visually-hidden">&nbsp;— saving…</span>
         </label>
       </div>
     </div>
@@ -147,7 +147,7 @@ async function toggleExperimental() {
           Experimental features<span aria-hidden="true"
             >: {{ state.experimental ? "On" : "Off" }}</span
           >
-          <span v-if="saving" class="visually-hidden"> — saving…</span>
+          <span v-if="saving" class="visually-hidden">&nbsp;— saving…</span>
         </label>
       </div>
 

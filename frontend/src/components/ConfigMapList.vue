@@ -17,21 +17,31 @@ const selected = ref(null);
 const detail = ref(null);
 const detailLoading = ref(false);
 
+let loadSeq = 0;
+let detailSeq = 0;
+
 async function load() {
   if (!state.namespace) return;
+  const seq = ++loadSeq;
+  const epoch = state.connectionEpoch;
+  const ns = state.namespace;
   loading.value = true;
   error.value = "";
   detail.value = null;
   selected.value = null;
   try {
-    const list = await api.listConfigMaps(state.namespace);
+    const list = await api.listConfigMaps(ns);
+    if (seq !== loadSeq || epoch !== state.connectionEpoch) return;
     configmaps.value = list || [];
-    announce(`${configmaps.value.length} config maps in ${state.namespace}.`);
+    announce(`${configmaps.value.length} config maps in ${ns}.`);
   } catch (e) {
+    if (seq !== loadSeq || epoch !== state.connectionEpoch) return;
     error.value = String(e);
     announce(`Failed to load config maps: ${error.value}`, "assertive");
   } finally {
-    loading.value = false;
+    if (seq === loadSeq && epoch === state.connectionEpoch) {
+      loading.value = false;
+    }
   }
 }
 
@@ -47,20 +57,34 @@ const options = computed(() => {
 });
 
 async function open(name) {
+  const seq = ++detailSeq;
+  const epoch = state.connectionEpoch;
   selected.value = name;
   detailLoading.value = true;
   try {
-    detail.value = await api.getConfigMap(state.namespace, name);
+    const res = await api.getConfigMap(state.namespace, name);
+    if (seq !== detailSeq || epoch !== state.connectionEpoch) return;
+    detail.value = res;
     announce(
       `Config map ${name} opened with ${detail.value.entries.length} keys.`,
     );
   } catch (e) {
+    if (seq !== detailSeq || epoch !== state.connectionEpoch) return;
     error.value = String(e);
     announce(`Failed to open config map: ${error.value}`, "assertive");
   } finally {
-    detailLoading.value = false;
+    if (seq === detailSeq && epoch === state.connectionEpoch) {
+      detailLoading.value = false;
+    }
   }
 }
+
+watch(
+  () => state.activeClusterId,
+  () => {
+    filter.value = "";
+  },
+);
 
 watch(() => [state.namespace, state.connectionEpoch], load, {
   immediate: true,

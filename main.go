@@ -1,9 +1,9 @@
 package main
 
 import (
-	"context"
 	"embed"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"runtime/debug"
@@ -11,9 +11,7 @@ import (
 	"qbi/internal/logging"
 	"qbi/internal/version"
 
-	"github.com/wailsapp/wails/v2"
-	"github.com/wailsapp/wails/v2/pkg/options"
-	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 //go:embed all:frontend/dist
@@ -45,27 +43,39 @@ func main() {
 		"commit", version.Commit,
 	)
 
+	distFS, err := fs.Sub(assets, "frontend/dist")
+	if err != nil {
+		slog.Error("frontend assets unavailable", "error", err)
+		return
+	}
+
 	app := NewApp()
 	service := NewService(app)
 
-	err = wails.Run(&options.App{
-		Title:     "QBI - Kubernetes inspector",
+	wailsApp := application.New(application.Options{
+		Name:        "QBI",
+		Description: "A lightweight, simple (and accessible) Kubernetes inspector",
+		Services: []application.Service{
+			application.NewService(service),
+		},
+		Assets: application.AssetOptions{
+			Handler: application.AssetFileServerFS(distFS),
+		},
+		OnShutdown: func() {
+			service.Shutdown()
+		},
+	})
+	app.wailsApp = wailsApp
+	app.window = wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
+		Title:     defaultWindowTitle,
 		Width:     1200,
 		Height:    800,
 		MinWidth:  768,
 		MinHeight: 480,
-		AssetServer: &assetserver.Options{
-			Assets: assets,
-		},
-		OnStartup: app.startup,
-		OnShutdown: func(ctx context.Context) {
-			service.Shutdown()
-		},
-		Bind: []any{
-			service,
-		},
+		URL:       "/",
 	})
-	if err != nil {
+
+	if err := wailsApp.Run(); err != nil {
 		slog.Error("wails run failed", "error", err)
 	}
 

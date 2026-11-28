@@ -102,7 +102,7 @@ defineExpose({ load });
           :disabled="yamlOpen || deleting || !detail"
           @click="emit('edit', name)"
         >
-          Edit<span class="visually-hidden"> ingress {{ name }}</span>
+          Edit<span class="visually-hidden">&nbsp;ingress {{ name }}</span>
         </button>
         <button
           type="button"
@@ -115,7 +115,7 @@ defineExpose({ load });
             class="spinner-border spinner-border-sm me-1"
             aria-hidden="true"
           ></span>
-          Delete<span class="visually-hidden"> ingress {{ name }}</span>
+          Delete<span class="visually-hidden">&nbsp;ingress {{ name }}</span>
         </button>
         <button
           ref="yamlBtn"

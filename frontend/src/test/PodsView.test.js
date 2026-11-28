@@ -189,6 +189,30 @@ describe("PodsView - pod panels close on namespace switch", () => {
     expect(api.stopLogStream).toHaveBeenCalledWith("stream-1");
     w.unmount();
   });
+
+  it("closes open pod panels when switching clusters that share the same context name and namespace", async () => {
+    setConnection({
+      id: "file1::default",
+      name: "default",
+      namespace: "default",
+    });
+    const w = mountView();
+    await openPanel(w, "open logs");
+    await flushPromises();
+    expect(w.findComponent(LogViewer).exists()).toBe(true);
+
+    setConnection({
+      id: "file2::default",
+      name: "default",
+      namespace: "default",
+    });
+    await nextTick();
+    await flushPromises();
+
+    expect(w.findComponent(LogViewer).exists()).toBe(false);
+    expect(api.stopLogStream).toHaveBeenCalledWith("stream-1");
+    w.unmount();
+  });
 });
 
 describe("PodsView - reconnect reloads open pod panels", () => {

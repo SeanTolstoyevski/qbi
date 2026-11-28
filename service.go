@@ -17,7 +17,7 @@ import (
 	"qbi/internal/kube"
 	"qbi/internal/version"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
+	"github.com/wailsapp/wails/v3/pkg/application"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -42,12 +42,18 @@ type Service struct {
 	// emitPortForwardStatus delivers a status event to the frontend; replaced
 	// in tests because runtime.EventsEmit requires the Wails runtime context.
 	emitPortForwardStatus func(st kube.PortForwardStatus)
+	// setWindowTitle updates the native OS window title; replaced in tests
+	// because runtime.WindowSetTitle requires the Wails runtime context.
+	setWindowTitle func(title string)
+	// confirmDialog shows a native confirmation prompt; replaced in tests.
+	confirmDialog func(title, message string) (bool, error)
 }
 
 type logStreamEntry struct {
 	ctx       context.Context
 	cancel    context.CancelFunc
 	started   bool
+	clusterID string
 	namespace string
 	pod       string
 	container string
@@ -61,14 +67,28 @@ func NewService(app *App) *Service {
 		streams:  make(map[string]*logStreamEntry),
 		forwards: make(map[string]*portForwardEntry),
 		emitPortForwardStatus: func(st kube.PortForwardStatus) {
-			runtime.EventsEmit(app.ctx, "portforward:status", st)
+			if app.wailsApp != nil {
+				app.wailsApp.Event.Emit("portforward:status", st)
+			}
+		},
+		setWindowTitle: func(title string) {
+			if app.window != nil {
+				app.window.SetTitle(title)
+			}
 		},
 	}
 	s.startPortForward = func(ctx context.Context, spec kube.PortForwardSpec) (portForwardSession, error) {
-		return app.kube.StartPortForward(ctx, spec)
+		return app.activeKube().StartPortForward(ctx, spec)
 	}
 	s.watcher = kube.NewWatcher(app.kube, s.emitWatchEvent)
 	return s
+}
+
+// ServiceStartup implements application.ServiceStartup so Wails v3 passes the
+// application lifecycle context into App on startup.
+func (s *Service) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
+	s.app.startup(ctx)
+	return nil
 }
 
 // BuildInfo returns the version, channel (release/beta/dev), git commit and
@@ -99,7 +119,7 @@ func (s *Service) GetSettings() AppSettings {
 // AcknowledgeWelcome records that the user has read the first-launch welcome
 // wizard and accepted responsibility for cluster changes. The frontend calls
 // it when the wizard is completed; it is never shown again afterwards.
-// Merely closing the wizard does not call this — only the explicit
+// Merely closing the wizard does not call this â€” only the explicit
 // acknowledgment on the final step does.
 func (s *Service) AcknowledgeWelcome() error {
 	err := updateSettings(func(st *settings) error {
@@ -213,20 +233,27 @@ func (s *Service) SetWatchNamespace(namespace string) {
 	if !st.AutoRefresh {
 		return
 	}
-	s.watcher.Start(namespace)
+	s.watcher.StartFor(s.app.activeKube(), s.app.kubeManager().ActiveClusterID(), namespace)
 }
 
-// Shutdown stops background watchers when the app closes. Log streams ride on
-// the Wails app context and are cancelled with it, so only the watcher and
-// the port-forward sessions need an explicit stop here.
+// Shutdown stops background watchers, log streams and port-forward sessions
+// when the app closes.
 func (s *Service) Shutdown() {
 	s.watcher.Stop()
+	s.stopAllLogStreams()
 	s.stopAllPortForwards()
 }
 
 // emitWatchEvent translates a kube.WatchEvent into a Wails runtime event so
-// that frontend views can react to cluster changes in real time.
+// that frontend views can react to cluster changes in real time. Events from
+// non-active clusters (draining during a switch) are dropped so they never
+// leak into the newly focused cluster's UI.
 func (s *Service) emitWatchEvent(ev kube.WatchEvent) {
+	if ev.ClusterID != "" {
+		if active := s.app.kubeManager().ActiveClusterID(); active != "" && ev.ClusterID != active {
+			return
+		}
+	}
 	// Map the kind to a stable event name that the frontend subscribes to.
 	var topic string
 	switch ev.Kind {
@@ -249,7 +276,9 @@ func (s *Service) emitWatchEvent(ev kube.WatchEvent) {
 	default:
 		return
 	}
-	runtime.EventsEmit(s.app.ctx, topic, ev)
+	if s.app.wailsApp != nil {
+		s.app.wailsApp.Event.Emit(topic, ev)
+	}
 }
 
 // Kubeconfig reports which kubeconfig file the app will use and whether it
@@ -262,13 +291,17 @@ func (s *Service) Kubeconfig() kube.KubeconfigStatus {
 // kubeconfig (.yml/.yaml) file. The chosen path is applied and persisted. It
 // returns the resulting status; if the user cancels, the status is unchanged.
 func (s *Service) SelectKubeconfig() (kube.KubeconfigStatus, error) {
-	path, err := runtime.OpenFileDialog(s.app.ctx, runtime.OpenDialogOptions{
-		Title: "Select a kubeconfig file",
-		Filters: []runtime.FileFilter{
-			{DisplayName: "Kubeconfig (*.yml;*.yaml;config)", Pattern: "*.yml;*.yaml;config"},
-			{DisplayName: "All files (*.*)", Pattern: "*.*"},
-		},
-	})
+	if s.app.wailsApp == nil {
+		return kube.KubeconfigStatus{}, s.opErr("SelectKubeconfig", fmt.Errorf("file dialog is unavailable"))
+	}
+	dlg := s.app.wailsApp.Dialog.OpenFile().
+		SetTitle("Select a kubeconfig file").
+		AddFilter("Kubeconfig (*.yml;*.yaml;config)", "*.yml;*.yaml;config").
+		AddFilter("All files (*.*)", "*.*")
+	if s.app.window != nil {
+		dlg.AttachToWindow(s.app.window)
+	}
+	path, err := dlg.PromptForSingleSelection()
 	if err != nil {
 		return kube.KubeconfigStatus{}, s.opErr("SelectKubeconfig", err)
 	}
@@ -283,11 +316,17 @@ func (s *Service) SelectKubeconfig() (kube.KubeconfigStatus, error) {
 // the choice for future launches. An empty path restores default resolution.
 func (s *Service) SetKubeconfig(path string) (kube.KubeconfigStatus, error) {
 	s.app.kube.SetKubeconfigPath(path)
-	// updateSettings preserves every other field — a fresh struct would
+	if path != "" {
+		_, _ = s.app.kubeManager().AddSource(path)
+	}
+	// updateSettings preserves every other field â€” a fresh struct would
 	// silently wipe AutoRefresh and WelcomeSeen (e.g. acknowledging the
 	// wizard, then picking a kubeconfig).
 	err := updateSettings(func(st *settings) error {
 		st.KubeconfigPath = path
+		if path != "" {
+			st.KubeconfigPaths = s.app.kubeManager().ExplicitSources()
+		}
 		return nil
 	})
 	if err != nil {
@@ -309,10 +348,12 @@ func (s *Service) Connect(contextName string) (kube.ContextInfo, error) {
 	if err != nil {
 		return info, s.opErr("Connect", err)
 	}
-	// A new connection carries a fresh REST config; port-forwards built on
-	// the old one cannot survive it, so tear them all down. The UI remounts
-	// its panels afterwards and rehydrates from ListPortForwards.
+	// A new connection carries a fresh REST config; tear down watchers, log
+	// streams and port-forwards built on the previous connection.
+	s.watcher.Stop()
+	s.stopAllLogStreams()
 	s.stopAllPortForwards()
+	s.updateWindowTitle()
 	return info, nil
 }
 
@@ -362,7 +403,7 @@ func (s *Service) LogFrontend(level, message, stack string) error {
 func (s *Service) ListNamespaces() ([]kube.NamespaceInfo, error) {
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	ns, err := s.app.kube.Namespaces(ctx)
+	ns, err := s.app.activeKube().Namespaces(ctx)
 	return ns, s.opErr("ListNamespaces", err)
 }
 
@@ -370,7 +411,7 @@ func (s *Service) ListNamespaces() ([]kube.NamespaceInfo, error) {
 // a native confirmation prompt. Because a namespace can hold arbitrary
 // resources, the confirmation names the namespace explicitly. It returns true
 // if deletion was requested, false if the user cancelled. Deletion is
-// asynchronous — the namespace enters Terminating and is reclaimed in the
+// asynchronous â€” the namespace enters Terminating and is reclaimed in the
 // background.
 func (s *Service) DeleteNamespace(name string) (bool, error) {
 	ok, err := s.confirm(
@@ -382,7 +423,7 @@ func (s *Service) DeleteNamespace(name string) (bool, error) {
 	}
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	if err := s.app.kube.DeleteNamespace(ctx, name); err != nil {
+	if err := s.app.activeKube().DeleteNamespace(ctx, name); err != nil {
 		return false, s.opErr("DeleteNamespace", err)
 	}
 	return true, nil
@@ -392,7 +433,7 @@ func (s *Service) DeleteNamespace(name string) (bool, error) {
 func (s *Service) ListPods(namespace string) ([]kube.PodInfo, error) {
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	pods, err := s.app.kube.Pods(ctx, namespace)
+	pods, err := s.app.activeKube().Pods(ctx, namespace)
 	return pods, s.opErr("ListPods", err)
 }
 
@@ -402,7 +443,7 @@ func (s *Service) ListPods(namespace string) ([]kube.PodInfo, error) {
 func (s *Service) ListNodes() ([]kube.NodeInfo, error) {
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	nodes, err := s.app.kube.Nodes(ctx)
+	nodes, err := s.app.activeKube().Nodes(ctx)
 	return nodes, s.opErr("ListNodes", err)
 }
 
@@ -412,7 +453,7 @@ func (s *Service) ListNodes() ([]kube.NodeInfo, error) {
 func (s *Service) ListNodeMetrics() (kube.NodeMetricsView, error) {
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	view, err := s.app.kube.NodeMetricsView(ctx)
+	view, err := s.app.activeKube().NodeMetricsView(ctx)
 	return view, s.opErr("ListNodeMetrics", err)
 }
 
@@ -421,7 +462,7 @@ func (s *Service) ListNodeMetrics() (kube.NodeMetricsView, error) {
 func (s *Service) GetPodMetrics(namespace, pod string) (kube.PodMetric, error) {
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	metrics, err := s.app.kube.PodMetrics(ctx, namespace, pod)
+	metrics, err := s.app.activeKube().PodMetrics(ctx, namespace, pod)
 	return metrics, s.opErr("GetPodMetrics", err)
 }
 
@@ -434,14 +475,14 @@ func (s *Service) DeletePod(namespace, name string) (bool, error) {
 	// give the user an accurate description of what will happen.
 	ctxLookup, cancelLookup := s.opCtx()
 	defer cancelLookup()
-	info, err := s.app.kube.Pods(ctxLookup, namespace)
+	info, err := s.app.activeKube().Pods(ctxLookup, namespace)
 	if err != nil {
 		return false, s.opErr("DeletePod", err)
 	}
-	ownerLine := "This is a bare pod — it will be permanently removed."
+	ownerLine := "This is a bare pod â€” it will be permanently removed."
 	for _, p := range info {
 		if p.Name == name && p.Owner != "" {
-			ownerLine = fmt.Sprintf("Owned by %s — the controller will recreate it automatically.", p.Owner)
+			ownerLine = fmt.Sprintf("Owned by %s â€” the controller will recreate it automatically.", p.Owner)
 			break
 		}
 	}
@@ -454,7 +495,7 @@ func (s *Service) DeletePod(namespace, name string) (bool, error) {
 	}
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	if err := s.app.kube.DeletePod(ctx, namespace, name); err != nil {
+	if err := s.app.activeKube().DeletePod(ctx, namespace, name); err != nil {
 		return false, s.opErr("DeletePod", err)
 	}
 	return true, nil
@@ -464,7 +505,7 @@ func (s *Service) DeletePod(namespace, name string) (bool, error) {
 func (s *Service) ListJobs(namespace string) ([]kube.JobInfo, error) {
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	jobs, err := s.app.kube.Jobs(ctx, namespace)
+	jobs, err := s.app.activeKube().Jobs(ctx, namespace)
 	return jobs, s.opErr("ListJobs", err)
 }
 
@@ -474,10 +515,10 @@ func (s *Service) ListJobs(namespace string) ([]kube.JobInfo, error) {
 // that qbi  is currently inspecting. container may be empty for single-container
 // pods; for multi-container pods the caller should pass the chosen container.
 func (s *Service) OpenShell(namespace, pod, container string) error {
-	return s.opErr("OpenShell", s.app.kube.OpenShell(namespace, pod, container))
+	return s.opErr("OpenShell", s.app.activeKube().OpenShell(namespace, pod, container))
 }
 
-// GetPodNetworkFiles returns the pod's own DNS view — /etc/hosts and
+// GetPodNetworkFiles returns the pod's own DNS view â€” /etc/hosts and
 // /etc/resolv.conf read via kubectl exec. It is an experimental feature: the
 // call is refused while the experimental switch is off, so the gate is
 // enforced server-side rather than only hidden in the UI. Read-only, so no
@@ -492,19 +533,19 @@ func (s *Service) GetPodNetworkFiles(namespace, pod, container string) (kube.Pod
 	defer cancel()
 
 	files := kube.PodNetworkFiles{Container: container}
-	if content, err := s.app.kube.PodFile(ctx, namespace, pod, container, "/etc/hosts"); err != nil {
+	if content, err := s.app.activeKube().PodFile(ctx, namespace, pod, container, "/etc/hosts"); err != nil {
 		files.HostsError = err.Error()
 	} else {
 		files.Hosts = content
 	}
-	if content, err := s.app.kube.PodFile(ctx, namespace, pod, container, "/etc/resolv.conf"); err != nil {
+	if content, err := s.app.activeKube().PodFile(ctx, namespace, pod, container, "/etc/resolv.conf"); err != nil {
 		files.ResolvConfError = err.Error()
 	} else {
 		files.ResolvConf = content
 	}
 	if files.HostsError != "" && files.ResolvConfError != "" {
 		return kube.PodNetworkFiles{}, s.opErr("GetPodNetworkFiles",
-			fmt.Errorf("could not read pod network files — hosts: %s; resolv.conf: %s",
+			fmt.Errorf("could not read pod network files â€” hosts: %s; resolv.conf: %s",
 				files.HostsError, files.ResolvConfError))
 	}
 	return files, nil
@@ -514,7 +555,7 @@ func (s *Service) GetPodNetworkFiles(namespace, pod, container string) (kube.Pod
 func (s *Service) ListCronJobs(namespace string) ([]kube.CronJobInfo, error) {
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	jobs, err := s.app.kube.CronJobs(ctx, namespace)
+	jobs, err := s.app.activeKube().CronJobs(ctx, namespace)
 	return jobs, s.opErr("ListCronJobs", err)
 }
 
@@ -523,7 +564,7 @@ func (s *Service) ListCronJobs(namespace string) ([]kube.CronJobInfo, error) {
 func (s *Service) GetCronJobDetail(namespace, name string) (kube.CronJobDetail, error) {
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	detail, err := s.app.kube.CronJobDetail(ctx, namespace, name)
+	detail, err := s.app.activeKube().CronJobDetail(ctx, namespace, name)
 	return detail, s.opErr("GetCronJobDetail", err)
 }
 
@@ -540,7 +581,7 @@ func (s *Service) CreateCronJob(namespace string, spec kube.CronJobCreate) (bool
 	}
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	if err := s.app.kube.CreateCronJob(ctx, namespace, spec); err != nil {
+	if err := s.app.activeKube().CreateCronJob(ctx, namespace, spec); err != nil {
 		return false, s.opErr("CreateCronJob", err)
 	}
 	return true, nil
@@ -575,7 +616,7 @@ func (s *Service) UpdateCronJob(namespace, name string, upd kube.CronJobUpdate) 
 	}
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	if err := s.app.kube.UpdateCronJob(ctx, namespace, name, upd); err != nil {
+	if err := s.app.activeKube().UpdateCronJob(ctx, namespace, name, upd); err != nil {
 		return false, s.opErr("UpdateCronJob", err)
 	}
 	return true, nil
@@ -593,7 +634,7 @@ func (s *Service) ScaleWorkload(namespace, kind, name string, replicas int32) (b
 	}
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	if err := s.app.kube.ScaleWorkload(ctx, namespace, kind, name, replicas); err != nil {
+	if err := s.app.activeKube().ScaleWorkload(ctx, namespace, kind, name, replicas); err != nil {
 		return false, s.opErr("ScaleWorkload", err)
 	}
 	return true, nil
@@ -604,7 +645,7 @@ func (s *Service) ScaleWorkload(namespace, kind, name string, replicas int32) (b
 func (s *Service) GetResourceYAML(namespace, kind, name string) (string, error) {
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	yamlDoc, err := s.app.kube.ResourceYAML(ctx, namespace, kind, name)
+	yamlDoc, err := s.app.activeKube().ResourceYAML(ctx, namespace, kind, name)
 	return yamlDoc, s.opErr("GetResourceYAML", err)
 }
 
@@ -612,7 +653,7 @@ func (s *Service) GetResourceYAML(namespace, kind, name string) (string, error) 
 func (s *Service) ListSecrets(namespace string) ([]kube.SecretInfo, error) {
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	secrets, err := s.app.kube.Secrets(ctx, namespace)
+	secrets, err := s.app.activeKube().Secrets(ctx, namespace)
 	return secrets, s.opErr("ListSecrets", err)
 }
 
@@ -620,14 +661,14 @@ func (s *Service) ListSecrets(namespace string) ([]kube.SecretInfo, error) {
 func (s *Service) ListServices(namespace string) ([]kube.ServiceInfo, error) {
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	services, err := s.app.kube.Services(ctx, namespace)
+	services, err := s.app.activeKube().Services(ctx, namespace)
 	return services, s.opErr("ListServices", err)
 }
 
 // RenderServiceYAML renders the manifest that CreateService would apply, so
 // the UI can preview the YAML before the user commits. Pure serialization.
 func (s *Service) RenderServiceYAML(namespace string, spec kube.ServiceCreate) (string, error) {
-	yamlDoc, err := s.app.kube.RenderServiceYAML(namespace, spec)
+	yamlDoc, err := s.app.activeKube().RenderServiceYAML(namespace, spec)
 	return yamlDoc, s.opErr("RenderServiceYAML", err)
 }
 
@@ -644,14 +685,14 @@ func (s *Service) DeleteService(namespace, name string) (bool, error) {
 	}
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	if err := s.app.kube.DeleteService(ctx, namespace, name); err != nil {
+	if err := s.app.activeKube().DeleteService(ctx, namespace, name); err != nil {
 		return false, s.opErr("DeleteService", err)
 	}
 	return true, nil
 }
 
 // DeleteIngress removes an Ingress after a native confirmation. The
-// confirmation makes clear that only the routing rules are removed — the
+// confirmation makes clear that only the routing rules are removed â€” the
 // services and pods they pointed at keep running unchanged. Returns true if
 // the deletion was requested, false if the user cancelled.
 func (s *Service) DeleteIngress(namespace, name string) (bool, error) {
@@ -664,7 +705,7 @@ func (s *Service) DeleteIngress(namespace, name string) (bool, error) {
 	}
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	if err := s.app.kube.DeleteIngress(ctx, namespace, name); err != nil {
+	if err := s.app.activeKube().DeleteIngress(ctx, namespace, name); err != nil {
 		return false, s.opErr("DeleteIngress", err)
 	}
 	return true, nil
@@ -683,7 +724,7 @@ func (s *Service) CreateService(namespace string, spec kube.ServiceCreate) (bool
 	}
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	if err := s.app.kube.CreateService(ctx, namespace, spec); err != nil {
+	if err := s.app.activeKube().CreateService(ctx, namespace, spec); err != nil {
 		return false, s.opErr("CreateService", err)
 	}
 	return true, nil
@@ -697,7 +738,7 @@ func svcTypeLabel(t string) string {
 	return t
 }
 
-// servicePortsSummary renders "80 → 8080/TCP, 443 → 443/TCP" for confirmations.
+// servicePortsSummary renders "80 â†’ 8080/TCP, 443 â†’ 443/TCP" for confirmations.
 func servicePortsSummary(ports []kube.ServicePortCreate) string {
 	parts := make([]string, 0, len(ports))
 	for _, p := range ports {
@@ -709,7 +750,7 @@ func servicePortsSummary(ports []kube.ServicePortCreate) string {
 		if proto == "" {
 			proto = "TCP"
 		}
-		parts = append(parts, fmt.Sprintf("%d → %s/%s", p.Port, tp, proto))
+		parts = append(parts, fmt.Sprintf("%d â†’ %s/%s", p.Port, tp, proto))
 	}
 	return strings.Join(parts, ", ")
 }
@@ -718,17 +759,17 @@ func servicePortsSummary(ports []kube.ServicePortCreate) string {
 func (s *Service) ListIngresses(namespace string) ([]kube.IngressInfo, error) {
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	ingresses, err := s.app.kube.Ingresses(ctx, namespace)
+	ingresses, err := s.app.activeKube().Ingresses(ctx, namespace)
 	return ingresses, s.opErr("ListIngresses", err)
 }
 
 // IngressDetail returns one ingress with its TLS/backend health checks plus
-// the events referencing it — the debugging view for "why is my ingress not
+// the events referencing it â€” the debugging view for "why is my ingress not
 // working".
 func (s *Service) IngressDetail(namespace, name string) (kube.IngressDetail, error) {
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	detail, err := s.app.kube.IngressDetail(ctx, namespace, name)
+	detail, err := s.app.activeKube().IngressDetail(ctx, namespace, name)
 	return detail, s.opErr("IngressDetail", err)
 }
 
@@ -738,14 +779,14 @@ func (s *Service) IngressDetail(namespace, name string) (kube.IngressDetail, err
 func (s *Service) ListIngressClasses() ([]string, error) {
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	classes, err := s.app.kube.IngressClasses(ctx)
+	classes, err := s.app.activeKube().IngressClasses(ctx)
 	return classes, s.opErr("ListIngressClasses", err)
 }
 
 // RenderIngressYAML renders the manifest that CreateIngress would apply, so
 // the UI can preview the YAML before the user commits. Pure serialization.
 func (s *Service) RenderIngressYAML(namespace string, spec kube.IngressCreate) (string, error) {
-	yamlDoc, err := s.app.kube.RenderIngressYAML(namespace, spec)
+	yamlDoc, err := s.app.activeKube().RenderIngressYAML(namespace, spec)
 	return yamlDoc, s.opErr("RenderIngressYAML", err)
 }
 
@@ -763,7 +804,7 @@ func (s *Service) CreateIngress(namespace string, spec kube.IngressCreate) (bool
 	}
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	if err := s.app.kube.CreateIngress(ctx, namespace, spec); err != nil {
+	if err := s.app.activeKube().CreateIngress(ctx, namespace, spec); err != nil {
 		return false, s.opErr("CreateIngress", err)
 	}
 	return true, nil
@@ -775,7 +816,7 @@ func (s *Service) CreateIngress(namespace string, spec kube.IngressCreate) (bool
 func (s *Service) IngressEdit(namespace, name string) (kube.IngressEditSpec, error) {
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	specResult, err := s.app.kube.IngressEditSpec(ctx, namespace, name)
+	specResult, err := s.app.activeKube().IngressEditSpec(ctx, namespace, name)
 	return specResult, s.opErr("IngressEdit", err)
 }
 
@@ -792,7 +833,7 @@ func (s *Service) UpdateIngress(namespace, name string, spec kube.IngressCreate)
 	}
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	if err := s.app.kube.UpdateIngress(ctx, namespace, name, spec); err != nil {
+	if err := s.app.activeKube().UpdateIngress(ctx, namespace, name, spec); err != nil {
 		return false, s.opErr("UpdateIngress", err)
 	}
 	return true, nil
@@ -843,7 +884,7 @@ func plural(n int) string {
 func (s *Service) GetPod(namespace, name string) (kube.PodDetail, error) {
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	detail, err := s.app.kube.Pod(ctx, namespace, name)
+	detail, err := s.app.activeKube().Pod(ctx, namespace, name)
 	return detail, s.opErr("GetPod", err)
 }
 
@@ -851,11 +892,11 @@ func (s *Service) GetPod(namespace, name string) (kube.PodDetail, error) {
 func (s *Service) ListEvents(namespace string) ([]kube.EventInfo, error) {
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	events, err := s.app.kube.Events(ctx, namespace)
+	events, err := s.app.activeKube().Events(ctx, namespace)
 	return events, s.opErr("ListEvents", err)
 }
 
-// History returns durable activity in a namespace — Deployment rollout
+// History returns durable activity in a namespace â€” Deployment rollout
 // history derived from retained ReplicaSets. Events are garbage-collected
 // after about an hour, so this is what answers "what changed here recently"
 // once the events feed has gone quiet. opts are the user's own choices for
@@ -863,7 +904,7 @@ func (s *Service) ListEvents(namespace string) ([]kube.EventInfo, error) {
 func (s *Service) History(namespace string, opts kube.HistoryOptions) (kube.NamespaceHistory, error) {
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	history, err := s.app.kube.History(ctx, namespace, opts)
+	history, err := s.app.activeKube().History(ctx, namespace, opts)
 	return history, s.opErr("History", err)
 }
 
@@ -871,7 +912,7 @@ func (s *Service) History(namespace string, opts kube.HistoryOptions) (kube.Name
 func (s *Service) ListConfigMaps(namespace string) ([]kube.ConfigMapInfo, error) {
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	maps, err := s.app.kube.ConfigMaps(ctx, namespace)
+	maps, err := s.app.activeKube().ConfigMaps(ctx, namespace)
 	return maps, s.opErr("ListConfigMaps", err)
 }
 
@@ -879,7 +920,7 @@ func (s *Service) ListConfigMaps(namespace string) ([]kube.ConfigMapInfo, error)
 func (s *Service) GetConfigMap(namespace, name string) (kube.ConfigMapDetail, error) {
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	detail, err := s.app.kube.ConfigMap(ctx, namespace, name)
+	detail, err := s.app.activeKube().ConfigMap(ctx, namespace, name)
 	return detail, s.opErr("GetConfigMap", err)
 }
 
@@ -888,7 +929,7 @@ func (s *Service) GetConfigMap(namespace, name string) (kube.ConfigMapDetail, er
 func (s *Service) ListWorkloads(namespace string) (kube.WorkloadsView, error) {
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	view, err := s.app.kube.Workloads(ctx, namespace)
+	view, err := s.app.activeKube().Workloads(ctx, namespace)
 	return view, s.opErr("ListWorkloads", err)
 }
 
@@ -899,15 +940,15 @@ func (s *Service) ListWorkloads(namespace string) (kube.WorkloadsView, error) {
 func (s *Service) ListWorkloadRevisions(namespace, kind, name string) ([]kube.WorkloadRevision, error) {
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	revs, err := s.app.kube.WorkloadRevisions(ctx, namespace, kind, name)
+	revs, err := s.app.activeKube().WorkloadRevisions(ctx, namespace, kind, name)
 	return revs, s.opErr("ListWorkloadRevisions", err)
 }
 
 // RenderDeploymentYAML renders the manifest that CreateDeployment would
 // apply, so the UI can preview the YAML before the user commits. Pure
-// serialization — no cluster call.
+// serialization â€” no cluster call.
 func (s *Service) RenderDeploymentYAML(namespace string, spec kube.DeploymentCreate) (string, error) {
-	yamlDoc, err := s.app.kube.RenderDeploymentYAML(namespace, spec)
+	yamlDoc, err := s.app.activeKube().RenderDeploymentYAML(namespace, spec)
 	return yamlDoc, s.opErr("RenderDeploymentYAML", err)
 }
 
@@ -924,7 +965,7 @@ func (s *Service) CreateDeployment(namespace string, spec kube.DeploymentCreate)
 	}
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	if err := s.app.kube.CreateDeployment(ctx, namespace, spec); err != nil {
+	if err := s.app.activeKube().CreateDeployment(ctx, namespace, spec); err != nil {
 		return false, s.opErr("CreateDeployment", err)
 	}
 	return true, nil
@@ -948,7 +989,7 @@ func (s *Service) DeleteWorkload(namespace, kind, name string) (bool, error) {
 	}
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	if err := s.app.kube.DeleteWorkload(ctx, namespace, kind, name); err != nil {
+	if err := s.app.activeKube().DeleteWorkload(ctx, namespace, kind, name); err != nil {
 		return false, s.opErr("DeleteWorkload", err)
 	}
 	return true, nil
@@ -967,7 +1008,7 @@ func (s *Service) RestartWorkload(namespace, kind, name string) (bool, error) {
 	}
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	if err := s.app.kube.RestartWorkload(ctx, namespace, kind, name); err != nil {
+	if err := s.app.activeKube().RestartWorkload(ctx, namespace, kind, name); err != nil {
 		return false, s.opErr("RestartWorkload", err)
 	}
 	return true, nil
@@ -976,7 +1017,7 @@ func (s *Service) RestartWorkload(namespace, kind, name string) (bool, error) {
 // RollbackWorkload restores a workload to a past revision (the equivalent of
 // `kubectl rollout undo --to-revision=N`) after a native confirmation prompt.
 // The result tells the three outcomes apart: applied (template restored),
-// skipped (the target revision's template already matches — kubectl reports
+// skipped (the target revision's template already matches â€” kubectl reports
 // the same as a skipped rollback), or neither (the user cancelled).
 func (s *Service) RollbackWorkload(namespace, kind, name string, revision int64) (kube.RollbackResult, error) {
 	ok, err := s.confirm(
@@ -988,7 +1029,7 @@ func (s *Service) RollbackWorkload(namespace, kind, name string, revision int64)
 	}
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	result, err := s.app.kube.RollbackWorkload(ctx, namespace, kind, name, revision)
+	result, err := s.app.activeKube().RollbackWorkload(ctx, namespace, kind, name, revision)
 	return result, s.opErr("RollbackWorkload", err)
 }
 
@@ -996,7 +1037,7 @@ func (s *Service) RollbackWorkload(namespace, kind, name string, revision int64)
 func (s *Service) GetSecret(namespace, name string) (kube.SecretDetail, error) {
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	detail, err := s.app.kube.Secret(ctx, namespace, name)
+	detail, err := s.app.activeKube().Secret(ctx, namespace, name)
 	return detail, s.opErr("GetSecret", err)
 }
 
@@ -1007,7 +1048,7 @@ func (s *Service) GetSecret(namespace, name string) (kube.SecretDetail, error) {
 func (s *Service) UpdateSecret(namespace, name string, changes []kube.SecretChange, mode string) (kube.SecretDetail, error) {
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	detail, err := s.app.kube.UpdateSecret(ctx, namespace, name, changes, mode)
+	detail, err := s.app.activeKube().UpdateSecret(ctx, namespace, name, changes, mode)
 	return detail, s.opErr("UpdateSecret", err)
 }
 
@@ -1026,7 +1067,7 @@ func (s *Service) CreateSecret(namespace string, spec kube.SecretCreate, mode st
 	}
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	if err := s.app.kube.CreateSecret(ctx, namespace, spec, mode); err != nil {
+	if err := s.app.activeKube().CreateSecret(ctx, namespace, spec, mode); err != nil {
 		return false, s.opErr("CreateSecret", err)
 	}
 	return true, nil
@@ -1037,7 +1078,7 @@ func (s *Service) CreateSecret(namespace string, spec kube.SecretCreate, mode st
 func (s *Service) GetSecretYAML(namespace, name string, transparent bool) (string, error) {
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	yamlDoc, err := s.app.kube.SecretYAML(ctx, namespace, name, transparent)
+	yamlDoc, err := s.app.activeKube().SecretYAML(ctx, namespace, name, transparent)
 	return yamlDoc, s.opErr("GetSecretYAML", err)
 }
 
@@ -1058,7 +1099,7 @@ func (s *Service) CreateSecretFromYAML(namespace, yaml string) (bool, error) {
 	}
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	if err := s.app.kube.CreateSecretFromYAML(ctx, namespace, yaml); err != nil {
+	if err := s.app.activeKube().CreateSecretFromYAML(ctx, namespace, yaml); err != nil {
 		return false, s.opErr("CreateSecretFromYAML", err)
 	}
 	return true, nil
@@ -1081,7 +1122,7 @@ func (s *Service) UpdateSecretFromYAML(namespace, name, yaml string) (bool, erro
 	}
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	if err := s.app.kube.UpdateSecretYAML(ctx, namespace, name, yaml); err != nil {
+	if err := s.app.activeKube().UpdateSecretYAML(ctx, namespace, name, yaml); err != nil {
 		return false, s.opErr("UpdateSecretFromYAML", err)
 	}
 	return true, nil
@@ -1113,7 +1154,7 @@ func (s *Service) DeleteSecret(namespace, name string) (bool, error) {
 	}
 	ctx, cancel := s.opCtx()
 	defer cancel()
-	if err := s.app.kube.DeleteSecret(ctx, namespace, name); err != nil {
+	if err := s.app.activeKube().DeleteSecret(ctx, namespace, name); err != nil {
 		return false, s.opErr("DeleteSecret", err)
 	}
 	return true, nil
@@ -1138,26 +1179,32 @@ func cronPolicyLabel(p string) string {
 // confirm shows a native yes/no question dialog and reports whether the user
 // confirmed. It is deliberately robust to platform differences: on Windows the
 // dialog buttons are the OS-native "Yes"/"No" (custom captions are ignored),
-// so we treat any non-affirmative result — including "No", "Cancel" and an
-// empty string — as a cancellation rather than matching a specific label.
+// so we treat any non-affirmative result â€” including "No", "Cancel" and an
+// empty string â€” as a cancellation rather than matching a specific label.
 func (s *Service) confirm(title, message string) (bool, error) {
-	choice, err := runtime.MessageDialog(s.app.ctx, runtime.MessageDialogOptions{
-		Type:          runtime.QuestionDialog,
-		Title:         title,
-		Message:       message,
-		Buttons:       []string{"Yes", "No"},
-		DefaultButton: "No",
-		CancelButton:  "No",
-	})
-	if err != nil {
-		return false, err
+	if label := s.activeClusterConfirmLabel(); label != "" {
+		message = fmt.Sprintf("Cluster: %s\n\n%s", label, message)
 	}
-	switch strings.ToLower(strings.TrimSpace(choice)) {
-	case "yes", "ok":
-		return true, nil
-	default:
-		return false, nil
+	if s.confirmDialog != nil {
+		return s.confirmDialog(title, message)
 	}
+	if s.app.wailsApp == nil {
+		return false, fmt.Errorf("confirmation dialog is unavailable")
+	}
+	confirmed := false
+	dlg := s.app.wailsApp.Dialog.Question().
+		SetTitle(title).
+		SetMessage(message)
+	if s.app.window != nil {
+		dlg.AttachToWindow(s.app.window)
+	}
+	yes := dlg.AddButton("Yes")
+	yes.OnClick(func() { confirmed = true })
+	no := dlg.AddButton("No")
+	dlg.SetDefaultButton(no)
+	dlg.SetCancelButton(no)
+	dlg.Show()
+	return confirmed, nil
 }
 
 // streamKey identifies a running log stream for a container.
@@ -1192,7 +1239,7 @@ func (s *Service) finishStream(key string, entry *logStreamEntry) {
 // call FollowLogStream(key) after subscribing to the stream's events: with
 // follow streams the kube API delivers the history first, and a fast pod can
 // produce it quicker than the frontend can register handlers, silently losing
-// the first lines. A unique key also isolates every restart — events emitted
+// the first lines. A unique key also isolates every restart â€” events emitted
 // by a previous stream, which keeps draining for a moment after its context
 // is cancelled, can never leak into the new one's namespace.
 func (s *Service) StartLogStream(namespace, pod, container string, opts LogStreamOptions) (string, error) {
@@ -1201,6 +1248,7 @@ func (s *Service) StartLogStream(namespace, pod, container string, opts LogStrea
 	entry := &logStreamEntry{
 		ctx:       ctx,
 		cancel:    cancel,
+		clusterID: s.app.kubeManager().ActiveClusterID(),
 		namespace: namespace,
 		pod:       pod,
 		container: container,
@@ -1232,7 +1280,18 @@ func (s *Service) FollowLogStream(key string) error {
 		return s.opErr("FollowLogStream", fmt.Errorf("unknown or already-started stream key"))
 	}
 
-	stream, err := s.app.kube.StreamLogs(entry.ctx, entry.namespace, entry.pod, kube.LogOptions{
+	client := s.app.activeKube()
+	if entry.clusterID != "" {
+		c, err := s.app.kubeManager().ClientFor(entry.clusterID)
+		if err != nil {
+			entry.cancel()
+			s.finishStream(key, entry)
+			return s.opErr("FollowLogStream", err)
+		}
+		client = c
+	}
+
+	stream, err := client.StreamLogs(entry.ctx, entry.namespace, entry.pod, kube.LogOptions{
 		Container:  entry.container,
 		TailLines:  int64(entry.opts.TailLines),
 		Timestamps: entry.opts.Timestamps,
@@ -1248,16 +1307,22 @@ func (s *Service) FollowLogStream(key string) error {
 		defer stream.Close()
 		defer func() {
 			entry.cancel()
-			runtime.EventsEmit(s.app.ctx, "log:end:"+key)
+			if s.app.wailsApp != nil {
+				s.app.wailsApp.Event.Emit("log:end:" + key)
+			}
 			s.finishStream(key, entry)
 		}()
 
 		emit := func(name string, data any) {
-			runtime.EventsEmit(s.app.ctx, name, data)
+			if s.app.wailsApp != nil {
+				s.app.wailsApp.Event.Emit(name, data)
+			}
 		}
 		if err := pumpLogStream(key, stream, new(kube.LogSplitter), emit, logBatchFlushInterval, logBatchSize); err != nil && entry.ctx.Err() == nil {
 			slog.Warn("log stream error", "key", key, "error", err)
-			runtime.EventsEmit(s.app.ctx, "log:error:"+key, err.Error())
+			if s.app.wailsApp != nil {
+				s.app.wailsApp.Event.Emit("log:error:"+key, err.Error())
+			}
 		}
 	}()
 
@@ -1336,18 +1401,61 @@ func (s *Service) StopLogStream(key string) {
 	}
 }
 
+// stopClusterLogStreams cancels every reserved or active log stream belonging
+// to clusterID (e.g. when switching away from or disconnecting that cluster).
+func (s *Service) stopClusterLogStreams(clusterID string) {
+	if clusterID == "" {
+		return
+	}
+	s.mu.Lock()
+	var toCancel []*logStreamEntry
+	for k, e := range s.streams {
+		if e.clusterID != clusterID {
+			continue
+		}
+		if !e.started {
+			delete(s.streams, k)
+		}
+		toCancel = append(toCancel, e)
+	}
+	s.mu.Unlock()
+	for _, e := range toCancel {
+		e.cancel()
+	}
+}
+
+// stopAllLogStreams cancels every reserved or active log stream.
+func (s *Service) stopAllLogStreams() {
+	s.mu.Lock()
+	var toCancel []*logStreamEntry
+	for k, e := range s.streams {
+		if !e.started {
+			delete(s.streams, k)
+		}
+		toCancel = append(toCancel, e)
+	}
+	s.mu.Unlock()
+	for _, e := range toCancel {
+		e.cancel()
+	}
+}
+
 // SaveLogs prompts for a location and writes the given log content to a file.
 // It returns the chosen path, or an empty string if the user cancelled.
 func (s *Service) SaveLogs(suggestedName, content string) (string, error) {
-	path, err := runtime.SaveFileDialog(s.app.ctx, runtime.SaveDialogOptions{
-		Title:           "Save logs",
-		DefaultFilename: suggestedName,
-		Filters: []runtime.FileFilter{
-			{DisplayName: "Log file (*.log)", Pattern: "*.log"},
-			{DisplayName: "Text file (*.txt)", Pattern: "*.txt"},
-			{DisplayName: "All files (*.*)", Pattern: "*.*"},
-		},
-	})
+	if s.app.wailsApp == nil {
+		return "", s.opErr("SaveLogs", fmt.Errorf("file dialog is unavailable"))
+	}
+	dlg := s.app.wailsApp.Dialog.SaveFile().
+		SetMessage("Save logs").
+		SetFilename(suggestedName).
+		AddFilter("Log file (*.log)", "*.log").
+		AddFilter("Text file (*.txt)", "*.txt").
+		AddFilter("All files (*.*)", "*.*")
+	if s.app.window != nil {
+		dlg.AttachToWindow(s.app.window)
+	}
+	path, err := dlg.PromptForSingleSelection()
 	if err != nil {
 		return "", s.opErr("SaveLogs", err)
 	}
@@ -1360,24 +1468,26 @@ func (s *Service) SaveLogs(suggestedName, content string) (string, error) {
 	return path, nil
 }
 
-// ── Port forwarding ────────────────────────────────────────────────────────
+// â”€â”€ Port forwarding â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 // portForwardEntry tracks one running port-forward session: the underlying
 // session, the owning context, and the state the frontend sees. Entries live
 // in Service.forwards while the forward is alive and are removed once it
 // reaches a terminal state (stopped or failed), after the final event.
 type portForwardEntry struct {
-	id         string
-	ctx        context.Context
-	cancel     context.CancelFunc
-	session    portForwardSession
-	namespace  string
-	pod        string
-	localPort  int
-	remotePort int
-	state      string // starting | active | stopped | failed
-	errText    string
-	teardown   bool // set by stopAllPortForwards: suppress final events
+	id          string
+	ctx         context.Context
+	cancel      context.CancelFunc
+	session     portForwardSession
+	clusterID   string
+	clusterName string
+	namespace   string
+	pod         string
+	localPort   int
+	remotePort  int
+	state       string // starting | active | stopped | failed
+	errText     string
+	teardown    bool // set by stopAllPortForwards/stopClusterPortForwards: suppress final events
 }
 
 // portForwardSession is the subset of kube.PortForwardSession the Service
@@ -1408,12 +1518,15 @@ func (s *Service) StartPortForward(namespace, pod string, localPort, remotePort 
 			fmt.Errorf("experimental features are disabled; enable them in Settings"))
 	}
 
-	// One forward per (pod, remote port): a duplicate would silently shadow
-	// the existing one and leak its local port. The pre-check fails fast
+	clusterID := s.app.kubeManager().ActiveClusterID()
+	clusterName := s.activeClusterDisplayName()
+
+	// One forward per (cluster, pod, remote port): a duplicate would silently
+	// shadow the existing one and leak its local port. The pre-check fails fast
 	// before any network work; the authoritative check runs again under the
 	// same lock as the insert, so concurrent starts cannot both register.
 	s.pfMu.Lock()
-	dup := s.portForwardTargetActiveLocked(namespace, pod, remotePort)
+	dup := s.portForwardTargetActiveLocked(clusterID, namespace, pod, remotePort)
 	s.pfMu.Unlock()
 	if dup {
 		return kube.PortForwardStatus{}, s.opErr("StartPortForward",
@@ -1423,14 +1536,16 @@ func (s *Service) StartPortForward(namespace, pod string, localPort, remotePort 
 	id := fmt.Sprintf("pf-%d", s.pfSeq.Add(1))
 	ctx, cancel := context.WithCancel(s.app.ctx)
 	entry := &portForwardEntry{
-		id:         id,
-		ctx:        ctx,
-		cancel:     cancel,
-		namespace:  namespace,
-		pod:        pod,
-		localPort:  localPort,
-		remotePort: remotePort,
-		state:      "starting",
+		id:          id,
+		ctx:         ctx,
+		cancel:      cancel,
+		clusterID:   clusterID,
+		clusterName: clusterName,
+		namespace:   namespace,
+		pod:         pod,
+		localPort:   localPort,
+		remotePort:  remotePort,
+		state:       "starting",
 	}
 
 	session, err := s.startPortForward(ctx, kube.PortForwardSpec{
@@ -1447,7 +1562,7 @@ func (s *Service) StartPortForward(namespace, pod string, localPort, remotePort 
 	entry.localPort = session.LocalPort()
 
 	s.pfMu.Lock()
-	if s.portForwardTargetActiveLocked(namespace, pod, remotePort) {
+	if s.portForwardTargetActiveLocked(clusterID, namespace, pod, remotePort) {
 		// Lost the race against a concurrent start: discard the fresh session
 		// and report the active one. The session is stopped so its local port
 		// is released; nobody ever saw it, so no event is emitted.
@@ -1498,11 +1613,11 @@ func (s *Service) runPortForwardLifecycle(entry *portForwardEntry) {
 			return
 		}
 		// Clean end: either Stop was requested (state already "stopped" and
-		// announced) or the connection ended on its own — surface that.
+		// announced) or the connection ended on its own â€” surface that.
 		s.setPortForwardState(entry, "stopped", "")
 	case <-entry.ctx.Done():
 		// Teardown (app shutdown / reconnect): the kube-layer watchdog stops
-		// the session; nothing to emit — the UI is going away.
+		// the session; nothing to emit â€” the UI is going away.
 		entry.session.Stop()
 	}
 }
@@ -1535,6 +1650,9 @@ func (s *Service) ListPortForwards() []kube.PortForwardStatus {
 		out = append(out, s.portForwardStatusLocked(e))
 	}
 	sort.Slice(out, func(i, j int) bool {
+		if out[i].ClusterName != out[j].ClusterName {
+			return out[i].ClusterName < out[j].ClusterName
+		}
 		if out[i].Pod != out[j].Pod {
 			return out[i].Pod < out[j].Pod
 		}
@@ -1543,7 +1661,46 @@ func (s *Service) ListPortForwards() []kube.PortForwardStatus {
 	return out
 }
 
-// stopAllPortForwards ends every running forward (context switch, app
+// stopClusterPortForwards ends every running forward belonging to clusterID
+// (disconnect or reconnect of that cluster), leaving forwards on other
+// connected clusters untouched. Final events are suppressed during teardown.
+func (s *Service) stopClusterPortForwards(clusterID string) {
+	if clusterID == "" {
+		return
+	}
+	s.pfMu.Lock()
+	var entries []*portForwardEntry
+	for _, e := range s.forwards {
+		if e.clusterID != clusterID {
+			continue
+		}
+		e.teardown = true
+		entries = append(entries, e)
+	}
+	s.pfMu.Unlock()
+	for _, e := range entries {
+		e.session.Stop()
+	}
+}
+
+// updateClusterPortForwardName refreshes the displayed cluster name on active
+// port forwards when the user renames a cluster's alias.
+func (s *Service) updateClusterPortForwardName(clusterID, displayName string) {
+	s.pfMu.Lock()
+	var updated []kube.PortForwardStatus
+	for _, e := range s.forwards {
+		if e.clusterID == clusterID && e.clusterName != displayName {
+			e.clusterName = displayName
+			updated = append(updated, s.portForwardStatusLocked(e))
+		}
+	}
+	s.pfMu.Unlock()
+	for _, st := range updated {
+		s.emitPortForwardStatus(st)
+	}
+}
+
+// stopAllPortForwards ends every running forward (legacy connect, app
 // shutdown). Final events are suppressed: the UI is being torn down or
 // remounted anyway, and announcing "stopped" for a forward the user did not
 // stop would be noise.
@@ -1561,10 +1718,11 @@ func (s *Service) stopAllPortForwards() {
 }
 
 // portForwardTargetActiveLocked reports whether a non-terminal forward to the
-// target (pod, remote port) already exists. Callers must hold pfMu.
-func (s *Service) portForwardTargetActiveLocked(namespace, pod string, remotePort int) bool {
+// target (cluster, namespace, pod, remote port) already exists. Callers must
+// hold pfMu.
+func (s *Service) portForwardTargetActiveLocked(clusterID, namespace, pod string, remotePort int) bool {
 	for _, e := range s.forwards {
-		if e.namespace == namespace && e.pod == pod && e.remotePort == remotePort &&
+		if e.clusterID == clusterID && e.namespace == namespace && e.pod == pod && e.remotePort == remotePort &&
 			e.state != "stopped" && e.state != "failed" {
 			return true
 		}
@@ -1601,19 +1759,21 @@ func (s *Service) portForwardStatus(entry *portForwardEntry) kube.PortForwardSta
 
 func (s *Service) portForwardStatusLocked(entry *portForwardEntry) kube.PortForwardStatus {
 	return kube.PortForwardStatus{
-		ID:         entry.id,
-		Namespace:  entry.namespace,
-		Pod:        entry.pod,
-		LocalPort:  entry.localPort,
-		RemotePort: entry.remotePort,
-		State:      entry.state,
-		Error:      entry.errText,
+		ID:          entry.id,
+		ClusterID:   entry.clusterID,
+		ClusterName: entry.clusterName,
+		Namespace:   entry.namespace,
+		Pod:         entry.pod,
+		LocalPort:   entry.localPort,
+		RemotePort:  entry.remotePort,
+		State:       entry.state,
+		Error:       entry.errText,
 	}
 }
 
-// finishPortForward removes the entry from the registry — only if it is still
+// finishPortForward removes the entry from the registry â€” only if it is still
 // the current one, so a stale goroutine can never remove the entry of a newer
-// forward — and releases its context.
+// forward â€” and releases its context.
 func (s *Service) finishPortForward(entry *portForwardEntry) {
 	s.pfMu.Lock()
 	if s.forwards[entry.id] == entry {

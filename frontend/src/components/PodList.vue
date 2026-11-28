@@ -83,8 +83,13 @@ function setExperimentalItem(name, el) {
 const { openMenu, closeMenu, focusTriggerAndAct, onMenuKeydown } =
   useActionMenu(menuOpen, { triggerRefs: actionTriggers, menuRefs: menuEls });
 
+let loadSeq = 0;
+
 async function load() {
   if (!state.namespace) return;
+  const seq = ++loadSeq;
+  const epoch = state.connectionEpoch;
+  const ns = state.namespace;
   loading.value = true;
   error.value = "";
 
@@ -94,14 +99,18 @@ async function load() {
   experimentalOpen.value = "";
   menuOpen.value = "";
   try {
-    const list = await api.listPods(state.namespace);
+    const list = await api.listPods(ns);
+    if (seq !== loadSeq || epoch !== state.connectionEpoch) return;
     pods.value = list || [];
-    announce(`${pods.value.length} pods in ${state.namespace}.`);
+    announce(`${pods.value.length} pods in ${ns}.`);
   } catch (e) {
+    if (seq !== loadSeq || epoch !== state.connectionEpoch) return;
     error.value = String(e);
     announce(`Failed to load pods: ${error.value}`, "assertive");
   } finally {
-    loading.value = false;
+    if (seq === loadSeq && epoch === state.connectionEpoch) {
+      loading.value = false;
+    }
   }
 }
 
@@ -273,6 +282,13 @@ async function deletePod(pod) {
   }
 }
 
+watch(
+  () => state.activeClusterId,
+  () => {
+    filter.value = "";
+  },
+);
+
 // Reload on namespace changes and on every (re)connect: reconnecting to the
 // same context leaves the namespace unchanged, so the epoch is what forces
 // the fresh load. load() itself guards on state.namespace.
@@ -383,9 +399,8 @@ defineExpose({ load });
                           : openMenu(pod.name)
                       "
                     >
-                      Actions
-                      <span class="visually-hidden"
-                        >for pod {{ pod.name }}</span
+                      Actions<span class="visually-hidden"
+                        >&nbsp;for pod {{ pod.name }}</span
                       >
                     </button>
 

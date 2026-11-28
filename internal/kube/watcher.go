@@ -29,9 +29,11 @@ type Watcher struct {
 	client  *Client
 	onEvent func(WatchEvent)
 
-	mu        sync.Mutex
-	cancelNS  context.CancelFunc // cancels namespace-scoped watches
-	cancelAll context.CancelFunc
+	mu              sync.Mutex
+	activeClient    *Client
+	activeClusterID string
+	cancelNS        context.CancelFunc // cancels namespace-scoped watches
+	cancelAll       context.CancelFunc
 }
 
 // NewWatcher creates a Watcher that is not yet running.
@@ -42,26 +44,53 @@ func NewWatcher(c *Client, onEvent func(WatchEvent)) *Watcher {
 }
 
 // Start begins watching resources in the given namespace, plus cluster-scoped
-// resources (nodes, namespaces). If a watch session is already running it is
-// cancelled first. Start is a no-op if the client has no active connection.
+// resources (nodes, namespaces) on the watcher's default client. If a watch
+// session is already running it is cancelled first. Start is a no-op if the
+// client has no active connection.
 func (w *Watcher) Start(namespace string) {
+	w.StartFor(w.client, "", namespace)
+}
+
+// StartFor begins watching resources in the given namespace, plus cluster-scoped
+// resources (nodes, namespaces) on the specified client and clusterID. Switching
+// to a different client or clusterID tears down both namespace-scoped and
+// cluster-scoped watches from the previous cluster first. StartFor is a no-op if
+// client is nil or has no active connection.
+func (w *Watcher) StartFor(client *Client, clusterID, namespace string) {
+	if client == nil {
+		return
+	}
+
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	cs, err := w.client.clientOrErr()
+	cs, err := client.clientOrErr()
 	if err != nil {
 		return
+	}
+
+	if w.activeClient != client || w.activeClusterID != clusterID {
+		if w.cancelNS != nil {
+			w.cancelNS()
+			w.cancelNS = nil
+		}
+		if w.cancelAll != nil {
+			w.cancelAll()
+			w.cancelAll = nil
+		}
+		w.activeClient = client
+		w.activeClusterID = clusterID
 	}
 
 	if w.cancelNS != nil {
 		w.cancelNS()
 	}
+	cid := clusterID
 	if w.cancelAll == nil {
-		allCtx, allCancel := context.Background(), func() {}
-		allCtx, allCancel = context.WithCancel(context.Background())
+		allCtx, allCancel := context.WithCancel(context.Background())
 		w.cancelAll = allCancel
 
-		go w.runWatch(allCtx, "Node", "", func(ctx context.Context) (watch.Interface, error) {
+		go w.runWatch(allCtx, cid, "Node", "", func(ctx context.Context) (watch.Interface, error) {
 			rv, err := clusterRV(ctx, func() (string, error) {
 				list, e := cs.CoreV1().Nodes().List(ctx, listOptions())
 				if e != nil {
@@ -75,7 +104,7 @@ func (w *Watcher) Start(namespace string) {
 			return cs.CoreV1().Nodes().Watch(ctx, metav1.ListOptions{ResourceVersion: rv})
 		})
 
-		go w.runWatch(allCtx, "Namespace", "", func(ctx context.Context) (watch.Interface, error) {
+		go w.runWatch(allCtx, cid, "Namespace", "", func(ctx context.Context) (watch.Interface, error) {
 			rv, err := clusterRV(ctx, func() (string, error) {
 				list, e := cs.CoreV1().Namespaces().List(ctx, listOptions())
 				if e != nil {
@@ -94,7 +123,7 @@ func (w *Watcher) Start(namespace string) {
 	w.cancelNS = nsCancel
 	ns := namespace
 
-	go w.runWatch(nsCtx, "Pod", ns, func(ctx context.Context) (watch.Interface, error) {
+	go w.runWatch(nsCtx, cid, "Pod", ns, func(ctx context.Context) (watch.Interface, error) {
 		rv, err := clusterRV(ctx, func() (string, error) {
 			list, e := cs.CoreV1().Pods(ns).List(ctx, listOptions())
 			if e != nil {
@@ -108,7 +137,7 @@ func (w *Watcher) Start(namespace string) {
 		return cs.CoreV1().Pods(ns).Watch(ctx, metav1.ListOptions{ResourceVersion: rv})
 	})
 
-	go w.runWatch(nsCtx, "Deployment", ns, func(ctx context.Context) (watch.Interface, error) {
+	go w.runWatch(nsCtx, cid, "Deployment", ns, func(ctx context.Context) (watch.Interface, error) {
 		rv, err := clusterRV(ctx, func() (string, error) {
 			list, e := cs.AppsV1().Deployments(ns).List(ctx, listOptions())
 			if e != nil {
@@ -122,7 +151,7 @@ func (w *Watcher) Start(namespace string) {
 		return cs.AppsV1().Deployments(ns).Watch(ctx, metav1.ListOptions{ResourceVersion: rv})
 	})
 
-	go w.runWatch(nsCtx, "StatefulSet", ns, func(ctx context.Context) (watch.Interface, error) {
+	go w.runWatch(nsCtx, cid, "StatefulSet", ns, func(ctx context.Context) (watch.Interface, error) {
 		rv, err := clusterRV(ctx, func() (string, error) {
 			list, e := cs.AppsV1().StatefulSets(ns).List(ctx, listOptions())
 			if e != nil {
@@ -136,7 +165,7 @@ func (w *Watcher) Start(namespace string) {
 		return cs.AppsV1().StatefulSets(ns).Watch(ctx, metav1.ListOptions{ResourceVersion: rv})
 	})
 
-	go w.runWatch(nsCtx, "DaemonSet", ns, func(ctx context.Context) (watch.Interface, error) {
+	go w.runWatch(nsCtx, cid, "DaemonSet", ns, func(ctx context.Context) (watch.Interface, error) {
 		rv, err := clusterRV(ctx, func() (string, error) {
 			list, e := cs.AppsV1().DaemonSets(ns).List(ctx, listOptions())
 			if e != nil {
@@ -150,7 +179,7 @@ func (w *Watcher) Start(namespace string) {
 		return cs.AppsV1().DaemonSets(ns).Watch(ctx, metav1.ListOptions{ResourceVersion: rv})
 	})
 
-	go w.runWatch(nsCtx, "Service", ns, func(ctx context.Context) (watch.Interface, error) {
+	go w.runWatch(nsCtx, cid, "Service", ns, func(ctx context.Context) (watch.Interface, error) {
 		rv, err := clusterRV(ctx, func() (string, error) {
 			list, e := cs.CoreV1().Services(ns).List(ctx, listOptions())
 			if e != nil {
@@ -164,7 +193,7 @@ func (w *Watcher) Start(namespace string) {
 		return cs.CoreV1().Services(ns).Watch(ctx, metav1.ListOptions{ResourceVersion: rv})
 	})
 
-	go w.runWatch(nsCtx, "Ingress", ns, func(ctx context.Context) (watch.Interface, error) {
+	go w.runWatch(nsCtx, cid, "Ingress", ns, func(ctx context.Context) (watch.Interface, error) {
 		rv, err := clusterRV(ctx, func() (string, error) {
 			list, e := cs.NetworkingV1().Ingresses(ns).List(ctx, listOptions())
 			if e != nil {
@@ -178,7 +207,7 @@ func (w *Watcher) Start(namespace string) {
 		return cs.NetworkingV1().Ingresses(ns).Watch(ctx, metav1.ListOptions{ResourceVersion: rv})
 	})
 
-	go w.runWatch(nsCtx, "ConfigMap", ns, func(ctx context.Context) (watch.Interface, error) {
+	go w.runWatch(nsCtx, cid, "ConfigMap", ns, func(ctx context.Context) (watch.Interface, error) {
 		rv, err := clusterRV(ctx, func() (string, error) {
 			list, e := cs.CoreV1().ConfigMaps(ns).List(ctx, listOptions())
 			if e != nil {
@@ -192,7 +221,7 @@ func (w *Watcher) Start(namespace string) {
 		return cs.CoreV1().ConfigMaps(ns).Watch(ctx, metav1.ListOptions{ResourceVersion: rv})
 	})
 
-	go w.runWatch(nsCtx, "Secret", ns, func(ctx context.Context) (watch.Interface, error) {
+	go w.runWatch(nsCtx, cid, "Secret", ns, func(ctx context.Context) (watch.Interface, error) {
 		rv, err := clusterRV(ctx, func() (string, error) {
 			list, e := cs.CoreV1().Secrets(ns).List(ctx, listOptions())
 			if e != nil {
@@ -220,6 +249,8 @@ func (w *Watcher) Stop() {
 		w.cancelAll()
 		w.cancelAll = nil
 	}
+	w.activeClient = nil
+	w.activeClusterID = ""
 }
 
 // clusterRV calls getResourceVersion and returns the result, returning "" on
@@ -233,7 +264,7 @@ func clusterRV(_ context.Context, getResourceVersion func() (string, error)) (st
 // obtain a watch.Interface, drains its channel, and restarts after any
 // termination (including errors and clean closure by the server). It exits only
 // when ctx is cancelled.
-func (w *Watcher) runWatch(ctx context.Context, kind, namespace string, makeWatch func(context.Context) (watch.Interface, error)) {
+func (w *Watcher) runWatch(ctx context.Context, clusterID, kind, namespace string, makeWatch func(context.Context) (watch.Interface, error)) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -243,7 +274,7 @@ func (w *Watcher) runWatch(ctx context.Context, kind, namespace string, makeWatc
 
 		wi, err := makeWatch(ctx)
 		if err != nil {
-			slog.Debug("watch setup failed, retrying", "kind", kind, "namespace", namespace, "error", err)
+			slog.Debug("watch setup failed, retrying", "cluster", clusterID, "kind", kind, "namespace", namespace, "error", err)
 			select {
 			case <-ctx.Done():
 				return
@@ -278,9 +309,10 @@ func (w *Watcher) runWatch(ctx context.Context, kind, namespace string, makeWatc
 						Kind:      kind,
 						Name:      name,
 						Namespace: namespace,
+						ClusterID: clusterID,
 					})
 				case watch.Error:
-					slog.Debug("watch stream restarted", "kind", kind, "namespace", namespace)
+					slog.Debug("watch stream restarted", "cluster", clusterID, "kind", kind, "namespace", namespace)
 					wi.Stop()
 					break drain
 				}

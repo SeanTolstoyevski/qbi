@@ -3,6 +3,14 @@ import { mount, flushPromises } from "@vue/test-utils";
 import AboutView from "../components/AboutView.vue";
 import { api } from "../api.js";
 
+const { openURL } = vi.hoisted(() => ({
+  openURL: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock("@wailsio/runtime", () => ({
+  Browser: { OpenURL: openURL },
+}));
+
 vi.mock("../api.js", () => ({
   api: { buildInfo: vi.fn() },
   onEvent: vi.fn(() => () => {}),
@@ -37,6 +45,10 @@ describe("AboutView - version info", () => {
     const w = mount(AboutView);
     await flushPromises();
     expect(w.text()).toContain("Keyboard shortcuts");
+    expect(w.text()).toContain("Ctrl+1 to 5");
+    expect(w.text()).toContain("Forwards");
+    expect(w.text()).toContain("Ctrl+K");
+    expect(w.text()).toContain("focus the cluster switcher");
     expect(w.text()).toContain("Ctrl+E");
     expect(w.text()).toContain("focus the namespace list");
     w.unmount();
@@ -131,12 +143,10 @@ describe("AboutView - GitHub link", () => {
   });
 
   it("opens the repository through the Wails runtime when available", async () => {
-    const open = vi.fn();
-    window.runtime.BrowserOpenURL = open;
     const w = mount(AboutView);
     await flushPromises();
     await w.find("a").trigger("click");
-    expect(open).toHaveBeenCalledWith(
+    expect(openURL).toHaveBeenCalledWith(
       "https://github.com/SeanTolstoyevski/qbi",
     );
     w.unmount();
