@@ -1,65 +1,40 @@
-# QBI — another Kubernetes inspector
+# QBI
 
-QBI is a lightweight, accessible desktop app for inspecting and lightly
-managing Kubernetes clusters. Add one or more kubeconfig files, switch between
-clusters without restarting and get a clean, readable view of your namespaces:
-pods, workloads, networking, config maps, secrets, events, node metrics and a
-streaming log viewer that stays usable under pressure.
+A lightweight, accessible desktop inspector for Kubernetes.
 
-The name is a small pun: **q** stands for kubernetes (a q in place of the k),
-**b** is the b in kubernetes and **I** is for Inspector.
+QBI gives you a fast, low-noise view of your clusters without charts,
+dashboard clutter, or walls of auto-generated YAML — built keyboard-first for
+screen-reader users, and comfortable for everyone.
+[Read why it exists](docs/motivation.md).
 
-It was built keyboard-first for screen-reader users, which turned out to make
-it a fast, low-noise tool for everyone. Why it exists:
-[read the story](docs/motivation.md).
+> **Status:** `0.2.1-beta` — actively developed, built with Go, Vue 3 and Wails v3.
 
-> **Status** — actively developed (`0.2.1-beta`, built on Wails v3). It is not
-> a dashboard: there are no charts and no auto-generated walls of YAML.
-> Everything is a list or a table you can actually read.
+## What it does
 
-## Features
-
-- **Multi-cluster** — Load `~/.kube/config` / `KUBECONFIG` alongside any number
-  of separate `.yml`/`.yaml` kubeconfig files (loaded independently, so files
-  that share a context name like `default` stay distinct). Switch instantly
-  between connected clusters via the header switcher (`Ctrl+K`) or one-click
-  quick-switch pills, assign friendly aliases and environment badges
-  (`Production`, `Staging`, `Development`, `Local`), and pin favourite clusters.
-  Each cluster remembers its last-used namespace and keeps its active port
-  forwards running when you look at another cluster.
-- **Pods** — Filterable table with readiness, phase, restarts, age, owner and
-  node. Inspect pod details and live CPU/memory usage (when `metrics-server` is
-  available), stream logs, view YAML, launch an interactive `kubectl exec`
-  shell in your OS terminal, or delete a pod with a clear confirmation of
-  whether a controller will recreate it.
-- **Workloads** — Deployments, StatefulSets, DaemonSets, Jobs and CronJobs.
-  Scale, rolling-restart, roll back to any past revision (`kubectl rollout
-  undo` equivalent with images, change-cause notes and ages), delete, or create
-  Deployments and CronJobs with YAML previews. A durable *recent rollouts*
-  digest rebuilds Deployment history from retained ReplicaSets.
-- **Networking** — Services with DNS names, ClusterIP/external IPs, ports,
-  selectors and backing endpoints (flagging empty endpoints), plus create and
-  delete. Ingresses with TLS secret checks, per-backend health checks, an
-  **Inspect** debugging panel with events, and validated create/edit/delete
-  flows.
-- **Config maps & Secrets** — Read ConfigMaps with one-click copy. Edit Secrets
-  masked by default (plain-text or raw-base64 mode, form or raw YAML, binary
-  values preserved untouched).
-- **Cluster view & Events** — Cluster nodes with health, roles, versions and
-  live CPU/memory rollups (`kubectl top nodes` equivalent, degrading gracefully
-  without `metrics-server`), plus namespace events with a warnings-only filter.
-- **Log viewer** — Live streaming with plain-text or regex search, match
-  navigation (`Enter`/`Shift+Enter`), *only matches* filter, previous-container
-  logs (`kubectl logs -p`), tail/timestamp/wrap/auto-scroll toggles, keyboard
-  line navigation (`↑`/`↓`, `PageUp`/`PageDown`, `Ctrl+C`/`Ctrl+A`) and save to
-  `.log`.
-- **Live refresh & safe writes** — Optional Kubernetes watch auto-refresh
-  (toggled in Settings). Every cluster write asks for explicit confirmation
-  naming the active cluster and its environment badge.
-- **Experimental tools** *(opt-in in Settings)* — Loopback-only TCP
-  **Port forwarding** (`127.0.0.1`, collected across all connected clusters in
-  the **Forwards** view), **JSON log field-order templates**, and pod DNS file
-  inspection (`/etc/hosts`, `/etc/resolv.conf`).
+- **Multi-cluster** — Load `~/.kube/config` or `KUBECONFIG` alongside any
+  number of separate kubeconfig YAML files without merging context names.
+  Switch between connected clusters on the fly, label them with aliases and
+  environment badges, and pin favourites for one-click access.
+- **Pods & live logs** — Inspect pod status, container states, metrics, YAML
+  and interactive shell sessions. Stream container logs (including previous
+  crashed instances) with plain-text or regex search, filtering and export.
+- **Workloads** — View, scale, rolling-restart, roll back to any past revision,
+  create or delete Deployments, StatefulSets, DaemonSets, Jobs and CronJobs,
+  backed by durable rollout history.
+- **Networking** — Inspect Services (DNS names, selectors and live backing
+  endpoints) and Ingresses (TLS secrets, per-backend health checks and events),
+  with validated create and edit flows.
+- **Config maps & secrets** — Browse ConfigMaps and edit Secrets in plain-text,
+  raw-base64 or YAML mode. Secret values stay masked until revealed and binary
+  data is preserved untouched.
+- **Nodes, metrics & events** — Cluster-wide and per-node CPU/memory usage
+  when `metrics-server` is present, plus filterable namespace events.
+- **Live watch & safe writes** — Optional real-time cluster watch. Every write
+  action requires explicit confirmation naming the target cluster and
+  environment.
+- **Experimental tools** *(opt-in in Settings)* — Loopback-only TCP port
+  forwarding across connected clusters, JSON log field-order templates, and
+  in-pod DNS file inspection.
 
 ## Quick start
 
@@ -77,16 +52,16 @@ go build -tags production -trimpath -ldflags="-w -s" -o build/bin/qbi .
 ```
 
 See [Development, Building & Architecture](docs/development.md) for Linux
-system libraries, Windows GUI build flags, tests and codebase layout.
+dependencies, Windows build flags, running tests and project layout.
 
 ## Documentation
 
-- [Why QBI exists](docs/motivation.md) — background and accessibility goals
-- [Development, Building & Architecture](docs/development.md) — prerequisites,
-  building from source, testing and layer architecture
-- [Logging, Settings & Security](docs/logging-and-security.md) — cluster safety
-  guarantees, persisted settings and redacted diagnostic logs
-- [AGENTS.md](AGENTS.md) — instructions and guardrails for LLM coding agents
+- [Motivation](docs/motivation.md) — why QBI exists and its accessibility goals
+- [Development, Building & Architecture](docs/development.md) — building from
+  source, testing and codebase overview
+- [Logging, Settings & Security](docs/logging-and-security.md) — safety
+  guarantees, persisted preferences and redacted diagnostic logs
+- [AGENTS.md](AGENTS.md) — guidelines for LLM coding agents
 
 ## License
 

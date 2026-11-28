@@ -45,6 +45,10 @@ describe("AboutView - version info", () => {
     const w = mount(AboutView);
     await flushPromises();
     expect(w.text()).toContain("Keyboard shortcuts");
+    expect(w.text()).toContain("Ctrl+1 to 5");
+    expect(w.text()).toContain("Forwards");
+    expect(w.text()).toContain("Ctrl+K");
+    expect(w.text()).toContain("focus the cluster switcher");
     expect(w.text()).toContain("Ctrl+E");
     expect(w.text()).toContain("focus the namespace list");
     w.unmount();
