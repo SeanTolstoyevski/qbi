@@ -39,7 +39,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - name: Install Wails3 CLI (pinned to the go.mod version)
-        run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0
+        run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
 
       # main.go embeds all:frontend/dist, so bindings generation needs the
       # directory present with at least one file on a fresh checkout.
@@ -100,7 +100,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - name: Install Wails3 CLI (pinned to the go.mod version)
-        run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0
+        run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
 
       # main.go embeds all:frontend/dist, so bindings generation needs the
       # directory present with at least one file on a fresh checkout.

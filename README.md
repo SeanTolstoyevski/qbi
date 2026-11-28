@@ -1,8 +1,8 @@
 # QBI — another Kubernetes inspector
 
-QBI is a lightweight, keyboard-first desktop app for inspecting and lightly
+QBI is a lightweight, accessible desktop app for inspecting and lightly
 managing Kubernetes clusters. Add one or more kubeconfig files, switch between
-clusters without restarting, and get a clean, readable view of your namespaces:
+clusters without restarting and get a clean, readable view of your namespaces:
 pods, workloads, networking, config maps, secrets, events, node metrics and a
 streaming log viewer that stays usable under pressure.
 
@@ -63,10 +63,10 @@ it a fast, low-noise tool for everyone. Why it exists:
 
 ## Quick start
 
-Requires **Go 1.26+**, **Node.js 18+** and **Wails v3 CLI** (`v3.0.0`):
+Requires **Go 1.26+**, **Node.js 18+** and **Wails v3 CLI** (`v3.1.0`):
 
 ```bash
-go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0
+go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
 
 mkdir -p frontend/dist && touch frontend/dist/index.html
 wails3 generate bindings -d frontend/bindings

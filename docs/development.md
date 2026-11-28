@@ -6,9 +6,9 @@ This guide covers building QBI from source, running the test suites, and how the
 
 - [Go](https://go.dev/dl/) 1.26+
 - [Node.js](https://nodejs.org/) 18+
-- [Wails v3 CLI](https://v3.wails.io/) (v3.0.0):
+- [Wails v3 CLI](https://v3.wails.io/) (v3.1.0):
   ```bash
-  go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0
+  go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
   ```
 - **Linux only:** GTK 4, WebKitGTK 6.0 and X11 development headers:
   ```bash
