@@ -1,8 +1,9 @@
 # Build artifacts
-build/
+build/*
+!build/config.yml
+.task/
 /frontend/dist/
 /frontend/node_modules/
-frontend/wailsjs/
 frontend/bindings/
 
 # Go
@@ -17,5 +18,4 @@ frontend/bindings/
 *.key
 *.crt
 *.pem
-frontend/package.json.md5
 

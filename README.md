@@ -43,16 +43,15 @@ Requires **Go 1.26+**, **Node.js 18+** and **Wails v3 CLI** (`v3.1.0`):
 ```bash
 go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
 
-mkdir -p frontend/dist && touch frontend/dist/index.html
-wails3 generate bindings -d frontend/bindings
+# Build production binary (generates bindings, builds frontend, compiles Go into build/bin/):
+wails3 build
 
-cd frontend && npm ci && npm run build && cd ..
-
-go build -tags production -trimpath -ldflags="-w -s" -o build/bin/qbi .
+# Or run live development mode with HMR:
+wails3 dev
 ```
 
 See [Development, Building & Architecture](docs/development.md) for Linux
-dependencies, Windows build flags, running tests and project layout.
+dependencies, direct `go build` flags, running tests and project layout.
 
 ## Documentation
 

@@ -102,26 +102,17 @@ jobs:
       - name: Install Wails3 CLI (pinned to the go.mod version)
         run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
 
-      # main.go embeds all:frontend/dist, so bindings generation needs the
-      # directory present with at least one file on a fresh checkout.
+      # main.go embeds all:frontend/dist, so the initial wails3 build needs
+      # the directory present with at least one file on a fresh checkout.
       - name: Prepare frontend/dist for bindings
         run: mkdir -p frontend/dist && touch frontend/dist/index.html
-
-      - name: Generate Wails v3 bindings
-        run: wails3 generate bindings -d frontend/bindings
 
       - name: Install frontend dependencies
         run: npm ci --no-audit
         working-directory: frontend
 
-      - name: Build frontend bundle
-        run: npm run build
-        working-directory: frontend
-
-      - name: Build application
-        run: |
-          mkdir -p build/bin
-          go build -tags production -trimpath -ldflags="-w -s" -o build/bin/qbi .
+      - name: Build application (wails3 build)
+        run: wails3 build
 
       - name: Verify binary
         run: test -x build/bin/qbi

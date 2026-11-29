@@ -1,0 +1,68 @@
+version: "3"
+
+vars:
+  APP_NAME: qbi
+  BIN_DIR: build/bin
+  GOOS: "{{.GOOS | default OS}}"
+  VITE_PORT: "{{.WAILS_VITE_PORT | default 9245}}"
+
+tasks:
+  generate:bindings:
+    desc: Generates Wails v3 JS bindings into frontend/bindings
+    cmds:
+      - cmd: >-
+          powershell -NoProfile -Command
+          "if (!(Test-Path 'frontend/dist/index.html')) { New-Item -ItemType Directory -Force 'frontend/dist' | Out-Null; New-Item -ItemType File -Force 'frontend/dist/index.html' | Out-Null }"
+        platforms: [windows]
+      - cmd: mkdir -p frontend/dist && [ -f frontend/dist/index.html ] || touch frontend/dist/index.html
+        platforms: [linux, darwin]
+      - wails3 generate bindings -d frontend/bindings
+
+  install:frontend:
+    desc: Installs frontend dependencies
+    dir: frontend
+    sources:
+      - package.json
+      - package-lock.json
+    generates:
+      - node_modules
+    cmds:
+      - npm ci --no-audit
+
+  build:frontend:
+    desc: Builds the frontend bundle into frontend/dist
+    dir: frontend
+    deps:
+      - install:frontend
+      - generate:bindings
+    cmds:
+      - npm run build
+
+  build:
+    desc: Builds the QBI binary into build/bin
+    deps:
+      - build:frontend
+    cmds:
+      - 'go build {{.BUILD_FLAGS}} -o "{{.BIN_DIR}}/{{.APP_NAME}}{{if eq .GOOS "windows"}}.exe{{end}}" .'
+    vars:
+      BUILD_FLAGS: >-
+        {{if eq .DEV "true"}}-tags dev{{if .EXTRA_TAGS}},{{.EXTRA_TAGS}}{{end}} -gcflags=all="-l"{{else}}-tags production{{if .EXTRA_TAGS}},{{.EXTRA_TAGS}}{{end}} -trimpath -ldflags="-w -s{{if eq .GOOS "windows"}} -H windowsgui{{end}}"{{end}}
+
+  run:
+    desc: Runs the built QBI binary
+    cmds:
+      - cmd: '"{{.BIN_DIR}}/{{.APP_NAME}}.exe"'
+        platforms: [windows]
+      - cmd: '"./{{.BIN_DIR}}/{{.APP_NAME}}"'
+        platforms: [linux, darwin]
+
+  dev:frontend:
+    desc: Runs the Vite dev server for wails3 dev
+    dir: frontend
+    cmds:
+      - npm run dev -- --port {{.VITE_PORT}} --strictPort
+
+  dev:
+    desc: Runs QBI in development mode with live reload
+    cmds:
+      - wails3 dev -config ./build/config.yml -port {{.VITE_PORT}}
