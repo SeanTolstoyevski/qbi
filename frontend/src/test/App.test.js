@@ -58,6 +58,7 @@ const stubs = {
   NodesView: true,
   SettingsView: true,
   AboutView: true,
+  HelpView: true,
 };
 
 beforeEach(() => {
@@ -88,6 +89,7 @@ describe("App - primary navigation", () => {
       "settings",
       "about",
       "forwards",
+      "help",
     ]);
 
     const active = nav.findAll("button").find((b) => b.text() === "namespace");
@@ -96,6 +98,8 @@ describe("App - primary navigation", () => {
     // The section buttons advertise their shortcuts to assistive tech.
     const cluster = nav.findAll("button").find((b) => b.text() === "cluster");
     expect(cluster.attributes("aria-keyshortcuts")).toBe("Control+1");
+    const help = nav.findAll("button").find((b) => b.text() === "help");
+    expect(help.attributes("aria-keyshortcuts")).toBe("Control+6 F1");
     w.unmount();
   });
 
@@ -149,6 +153,28 @@ describe("App - screen shortcuts", () => {
     await nextTick();
     expect(w.find("#section-heading-forwards").isVisible()).toBe(true);
     expect(w.find("#section-heading-namespace").isVisible()).toBe(false);
+    w.unmount();
+  });
+
+  it("Ctrl+6 switches to the Help section", async () => {
+    const w = mountApp();
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "6", ctrlKey: true }),
+    );
+    await nextTick();
+    expect(w.find("#section-heading-help").isVisible()).toBe(true);
+    expect(w.find("#section-heading-namespace").isVisible()).toBe(false);
+    w.unmount();
+  });
+
+  it("F1 switches to the Help section and moves focus to its heading", async () => {
+    const w = mountApp();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "F1" }));
+    await nextTick();
+    expect(w.find("#section-heading-help").isVisible()).toBe(true);
+    expect(document.activeElement).toBe(
+      w.find("#section-heading-help").element,
+    );
     w.unmount();
   });
 
@@ -318,6 +344,22 @@ describe("App - welcome wizard", () => {
     expect(w.find("#section-heading-cluster").isVisible()).toBe(false);
     expect(w.find("#section-heading-namespace").isVisible()).toBe(true);
     expect(w.find('[role="dialog"]').exists()).toBe(true);
+    w.unmount();
+  });
+
+  it("ignores F1 while the welcome wizard is open", async () => {
+    api.getSettings.mockResolvedValue({
+      autoRefresh: false,
+      welcomeSeen: false,
+      experimental: false,
+    });
+    const w = mountApp();
+    await flushPromises();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "F1" }));
+    await nextTick();
+
+    expect(w.find("#section-heading-help").isVisible()).toBe(false);
+    expect(w.find("#section-heading-namespace").isVisible()).toBe(true);
     w.unmount();
   });
 });

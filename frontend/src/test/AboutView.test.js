@@ -36,7 +36,7 @@ function utcStamp(raw) {
 }
 
 describe("AboutView - version info", () => {
-  it("renders the keyboard shortcuts reference", async () => {
+  it("stays minimal and does not embed shortcut documentation", async () => {
     api.buildInfo.mockResolvedValue({
       version: "dev",
       commit: "unknown",
@@ -44,13 +44,8 @@ describe("AboutView - version info", () => {
     });
     const w = mount(AboutView);
     await flushPromises();
-    expect(w.text()).toContain("Keyboard shortcuts");
-    expect(w.text()).toContain("Ctrl+1 to 5");
-    expect(w.text()).toContain("Forwards");
-    expect(w.text()).toContain("Ctrl+K");
-    expect(w.text()).toContain("focus the cluster switcher");
-    expect(w.text()).toContain("Ctrl+E");
-    expect(w.text()).toContain("focus the namespace list");
+    expect(w.text()).not.toContain("Keyboard shortcuts");
+    expect(w.text()).not.toContain("Ctrl+K");
     w.unmount();
   });
 

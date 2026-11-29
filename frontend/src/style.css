@@ -410,3 +410,67 @@ tbody tr:hover .copy-inline,
   overflow-y: auto;
   min-height: 0;
 }
+
+.qbi-doc {
+  max-width: 48rem;
+  line-height: 1.6;
+}
+
+.qbi-doc h4,
+.qbi-doc h5,
+.qbi-doc h6 {
+  margin-top: 1.5rem;
+  margin-bottom: 0.5rem;
+  font-weight: 600;
+}
+
+.qbi-doc h4 {
+  font-size: 1.05rem;
+}
+
+.qbi-doc h5 {
+  font-size: 0.95rem;
+}
+
+.qbi-doc h6 {
+  font-size: 0.875rem;
+}
+
+.qbi-doc p,
+.qbi-doc ul,
+.qbi-doc ol {
+  margin-bottom: 0.75rem;
+}
+
+.qbi-doc li + li {
+  margin-top: 0.25rem;
+}
+
+.qbi-doc pre {
+  padding: 0.75rem 1rem;
+  background: var(--bs-tertiary-bg);
+  border: 1px solid var(--bs-border-color);
+  border-radius: var(--bs-border-radius);
+  overflow-x: auto;
+  font-size: 0.875rem;
+}
+
+.qbi-doc pre code {
+  color: inherit;
+  background: transparent;
+}
+
+.qbi-doc blockquote {
+  padding-left: 0.875rem;
+  border-left: 3px solid var(--bs-border-color);
+  color: var(--bs-secondary-color);
+}
+
+.qbi-doc table {
+  margin-bottom: 1rem;
+  font-size: 0.925rem;
+}
+
+.qbi-doc th {
+  font-weight: 600;
+}
