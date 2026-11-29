@@ -18,28 +18,17 @@ This guide covers building QBI from source, running the test suites, and how the
 
 ## Building from source
 
-QBI embeds the compiled Vite bundle (`frontend/dist`) into the Go binary, and the frontend imports generated Wails v3 bindings (`frontend/bindings`).
+QBI uses [Taskfile.yml](../Taskfile.yml) and [build/config.yml](../build/config.yml) with the Wails v3 CLI, orchestrating JS binding generation (`frontend/bindings`), Vite bundling (`frontend/dist`), and the Go production build (`build/bin/`).
 
 ```bash
-# 1. Generate Wails v3 JS bindings (required on a fresh checkout or after changing Service methods)
-mkdir -p frontend/dist && touch frontend/dist/index.html
-wails3 generate bindings -d frontend/bindings
+# Build the desktop binary (bindings + frontend bundle + Go production build):
+wails3 build
 
-# 2. Install frontend dependencies and build the bundle
-cd frontend
-npm ci
-npm run build
-cd ..
-
-# 3. Build the desktop binary
-# Linux / macOS:
-go build -tags production -trimpath -ldflags="-w -s" -o build/bin/qbi .
-
-# Windows (hides the console window):
-go build -tags production -trimpath -ldflags="-w -s -H windowsgui" -o build/bin/qbi.exe .
+# Or run in development mode with live Vite HMR and dev logging:
+wails3 dev
 ```
 
-The built binary is written to `build/bin/`.
+The built binary is written to `build/bin/` (`qbi` on Linux/macOS, `qbi.exe` on Windows). If you need to invoke `go build` directly (for example to pass custom `-ldflags`), generate bindings and build the frontend first (`wails3 generate bindings -d frontend/bindings`, then `npm run build` in `frontend/`), then run `go build -tags production -trimpath -ldflags="-w -s" -o build/bin/qbi .` (adding `-H windowsgui` on Windows).
 
 ## Testing & formatting
 
@@ -59,6 +48,8 @@ npm run format
 ## Architecture
 
 ```
+Taskfile.yml         Wails v3 build/dev task orchestration (bindings, frontend, Go build)
+build/config.yml     Wails v3 dev-mode watcher & application metadata
 main.go              Wails v3 entry point, embeds frontend/dist
 app.go               App state, Wails v3 App/WebviewWindow handles, kube.Manager
 service.go           JS-bound API: timeouts, confirmations, log-stream, watch & port-forward lifecycles

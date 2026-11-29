@@ -18,6 +18,7 @@ import WorkloadsView from "./components/WorkloadsView.vue";
 import NodesView from "./components/NodesView.vue";
 import SettingsView from "./components/SettingsView.vue";
 import AboutView from "./components/AboutView.vue";
+import HelpView from "./components/HelpView.vue";
 
 const { state, announce, clearFlash, setExperimental } = useStore();
 
@@ -110,12 +111,19 @@ function openClusterManager() {
   contextBarRef.value?.openManager();
 }
 
+const topTabs = [
+  "cluster",
+  "namespace",
+  "settings",
+  "about",
+  "forwards",
+  "help",
+];
+
 const SECTION_KEY = "qba.section";
 const savedSection = localStorage.getItem(SECTION_KEY);
 const section = ref(
-  ["cluster", "namespace", "settings", "about"].includes(savedSection)
-    ? savedSection
-    : "namespace",
+  topTabs.includes(savedSection) ? savedSection : "namespace",
 );
 
 function selectSection(name) {
@@ -135,15 +143,18 @@ const tabs = [
   "events",
 ];
 
-const topTabs = ["cluster", "namespace", "settings", "about", "forwards"];
-
-// Screen shortcuts: Ctrl+1..5 jump straight to a top-level section (Cluster,
-// Namespace, Settings, About, Forwards), matching the aria-keyshortcuts each
-// nav button advertises.
-const SECTION_SHORTCUTS = { 1: 0, 2: 1, 3: 2, 4: 3, 5: 4 };
+// Screen shortcuts: Ctrl+1..6 jump straight to a top-level section (Cluster,
+// Namespace, Settings, About, Forwards, Help), and F1 opens Help, matching the
+// aria-keyshortcuts each nav button advertises.
+const SECTION_SHORTCUTS = { 1: 0, 2: 1, 3: 2, 4: 3, 5: 4, 6: 5 };
 
 function onGlobalKeydown(e) {
   if (showWelcome.value) return; // the wizard owns the keyboard while open
+  if (e.key === "F1" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+    e.preventDefault();
+    selectSection("help");
+    return;
+  }
   if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
   if (e.key === "e" || e.key === "E") {
     const list = namespaceListRef.value;
@@ -262,7 +273,9 @@ function onTabKeydown(e) {
                     class="nav-link text-capitalize"
                     :class="{ active: section === s }"
                     :aria-current="section === s ? 'page' : undefined"
-                    :aria-keyshortcuts="`Control+${idx + 1}`"
+                    :aria-keyshortcuts="
+                      s === 'help' ? 'Control+6 F1' : `Control+${idx + 1}`
+                    "
                     @click="selectSection(s)"
                   >
                     {{ s }}
@@ -344,6 +357,16 @@ function onTabKeydown(e) {
                 Port forwards
               </h2>
               <ForwardsView />
+            </div>
+            <div v-show="section === 'help'">
+              <h2
+                id="section-heading-help"
+                :ref="(el) => setSectionHeading('help', el)"
+                tabindex="-1"
+              >
+                Help
+              </h2>
+              <HelpView />
             </div>
             <div v-show="section === 'namespace'">
               <h2

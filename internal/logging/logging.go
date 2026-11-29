@@ -43,7 +43,7 @@ type Output struct {
 }
 
 // DevProfile is the built-in development config: everything at debug level,
-// human-readable on stdout (where `wails dev` shows it) and JSON in a file.
+// human-readable on stdout (where `wails3 dev` shows it) and JSON in a file.
 func DevProfile() Config {
 	return Config{
 		Level: "debug",

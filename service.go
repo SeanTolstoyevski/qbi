@@ -40,10 +40,10 @@ type Service struct {
 	// tests to exercise the port-forward lifecycle without a cluster.
 	startPortForward func(ctx context.Context, spec kube.PortForwardSpec) (portForwardSession, error)
 	// emitPortForwardStatus delivers a status event to the frontend; replaced
-	// in tests because runtime.EventsEmit requires the Wails runtime context.
+	// in tests because wailsApp.Event.Emit requires a live Wails v3 application.
 	emitPortForwardStatus func(st kube.PortForwardStatus)
 	// setWindowTitle updates the native OS window title; replaced in tests
-	// because runtime.WindowSetTitle requires the Wails runtime context.
+	// because window.SetTitle requires a live Wails v3 window.
 	setWindowTitle func(title string)
 	// confirmDialog shows a native confirmation prompt; replaced in tests.
 	confirmDialog func(title, message string) (bool, error)

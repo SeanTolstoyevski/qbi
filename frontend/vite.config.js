@@ -14,7 +14,7 @@ export default defineConfig({
     // Use happy-dom for a fast, browser-like DOM without a real browser.
     environment: "happy-dom",
     // Run the global setup file before every test file so Vue Test Utils,
-    // Wails mock globals, and any other shared fixtures are always in place.
+    // storage shims, and mock resets are always in place.
     setupFiles: ["./src/test/setup.js"],
     // Expose vi / describe / it / expect globally so tests read like plain
     // English without import noise at the top of every file.

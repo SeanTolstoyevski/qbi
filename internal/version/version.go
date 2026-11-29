@@ -7,7 +7,7 @@
 // workflow (.github/workflows/release.yml) reads the file and injects the
 // values here through Go linker flags, e.g.:
 //
-//	wails build -ldflags "-X qbi/internal/version.Version=0.2.0-beta.1 -X qbi/internal/version.Commit=<sha> -X qbi/internal/version.BuildTime=2026-06-18T12:34:56Z"
+//	go build -tags production -ldflags "-X qbi/internal/version.Version=0.2.0-beta.1 -X qbi/internal/version.Commit=<sha> -X qbi/internal/version.BuildTime=2026-06-18T12:34:56Z"
 //
 // Local and CI (non-release) builds keep the fallback values below.
 package version
