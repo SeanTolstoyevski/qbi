@@ -8,7 +8,8 @@ On macOS, substitute <kbd>Cmd</kbd> for <kbd>Ctrl</kbd>.
 | --- | --- |
 | <kbd>Ctrl</kbd>+<kbd>1</kbd> to <kbd>6</kbd> | Switch between Cluster, Namespace, Settings, About, Forwards and Help |
 | <kbd>F1</kbd> | Open Help |
-| <kbd>Ctrl</kbd>+<kbd>K</kbd> | Focus the cluster switcher |
+| <kbd>Ctrl</kbd>+<kbd>K</kbd> | Open the cluster switcher and search clusters |
+| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>1</kbd> to <kbd>9</kbd> | Switch directly to pinned cluster 1 to 9 |
 | <kbd>Ctrl</kbd>+<kbd>E</kbd> | Focus the namespace list |
 
 ## Log viewer
@@ -32,7 +33,7 @@ On macOS, substitute <kbd>Cmd</kbd> for <kbd>Ctrl</kbd>.
 | <kbd>Enter</kbd> / <kbd>Space</kbd> | Select the focused list item |
 | Type characters | Jump to the next matching item in a list |
 | <kbd>Ctrl</kbd>+<kbd>C</kbd> | Copy the focused namespace name |
-| <kbd>←</kbd> / <kbd>→</kbd>, <kbd>Home</kbd> / <kbd>End</kbd> | Switch between resource or help tabs |
+| <kbd>←</kbd> / <kbd>→</kbd>, <kbd>Home</kbd> / <kbd>End</kbd> | Switch between resource, cluster manager, or help tabs |
 
 ## Panels & dialogs
 
