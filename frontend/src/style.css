@@ -43,6 +43,12 @@ body,
   margin: 0;
 }
 
+html,
+body {
+  overflow-x: hidden;
+  overflow-x: clip;
+}
+
 a:focus-visible,
 button:focus-visible,
 [tabindex]:focus-visible,
@@ -53,6 +59,15 @@ select:focus-visible {
   outline: 3px solid var(--qba-focus);
   outline-offset: 2px;
   box-shadow: none !important;
+}
+
+/* Section/dialog headings are focused programmatically (tabindex="-1") so
+   screen readers land on the new region. They are not interactive, so the
+   keyboard focus ring would just draw a box around a title. */
+h1[tabindex="-1"]:focus-visible,
+h2[tabindex="-1"]:focus-visible,
+h3[tabindex="-1"]:focus-visible {
+  outline: none !important;
 }
 
 .visually-hidden-focusable:not(:focus):not(:focus-within) {
@@ -152,6 +167,13 @@ select:focus-visible {
   min-width: 0;
 }
 
+/* Bootstrap 5 has no min-width utility. Several flex rows use this class so
+   long cluster/context names can ellipsize instead of pushing badges and
+   controls outside their container. */
+.min-w-0 {
+  min-width: 0 !important;
+}
+
 /* Bootstrap's --bs-code-color is a red that reads
    as an error for paths and resource names. Override to a neutral gray. */
 :root {
@@ -227,30 +249,6 @@ select:focus-visible {
     opacity: 1;
     transform: translateY(0);
   }
-}
-
-.kubeconfig-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  height: 2.375rem; /* matches .btn height */
-  margin: 0;
-  padding: 0 0.75rem;
-  background: var(--bs-tertiary-bg);
-  border: 1px solid var(--bs-border-color);
-  border-radius: var(--bs-border-radius);
-  font-size: 0.875rem;
-  color: var(--bs-body-color);
-  max-width: 100%;
-}
-
-.kubeconfig-chip code {
-  background: transparent;
-  color: var(--bs-body-color);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 30rem;
 }
 
 .name-cell {
@@ -363,21 +361,423 @@ tbody tr:hover .copy-inline,
   border-top-color: var(--bs-success);
 }
 
-.cluster-quick-bar {
-  padding-top: 0.25rem;
+/* Header cluster bar. Pinned clusters and the switcher read as one connected
+   control when at least one cluster is pinned, so the "All clusters" trigger
+   never looks like an orphaned arrow. */
+.cluster-bar {
+  min-width: 0;
+  max-width: 100%;
+  gap: 0.25rem;
 }
 
-.cluster-pill {
+.cluster-bar--segmented {
+  gap: 2px;
+  padding: 2px;
+  background: var(--bs-tertiary-bg);
+  border: 1px solid var(--bs-border-color);
+  border-radius: calc(var(--bs-border-radius) + 2px);
+}
+
+.cluster-pin-strip {
+  min-width: 0;
+  max-width: 100%;
+  gap: 0.25rem;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
+
+.cluster-pin-strip::-webkit-scrollbar {
+  height: 6px;
+}
+
+.cluster-pin-strip::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: var(--bs-secondary-bg);
+}
+
+/* With overflow-x active, keep the focus ring inside the button so the
+   scroll container cannot clip it. */
+.cluster-pin-strip .cluster-pin-btn:focus-visible {
+  outline-offset: -3px;
+}
+
+.cluster-switcher-anchor {
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.cluster-switcher-btn,
+.cluster-pin-btn {
+  min-width: 0;
+  background: var(--bs-body-bg);
+  color: var(--bs-body-color);
+  border: 1px solid var(--bs-border-color);
+  border-radius: var(--bs-border-radius);
+  padding: 0.25rem 0.625rem;
+  white-space: nowrap;
+}
+
+.cluster-switcher-btn {
+  max-width: min(26rem, calc(100vw - 16rem));
+}
+
+.cluster-switcher-btn--compact {
+  padding: 0.25rem 0.5rem;
+}
+
+.cluster-pin-btn {
+  max-width: 15rem;
+  flex: 0 0 auto;
+}
+
+.cluster-bar--segmented .cluster-pin-btn,
+.cluster-bar--segmented .cluster-switcher-btn {
+  background: transparent;
+  border-color: transparent;
+}
+
+.cluster-bar--segmented .cluster-switcher-btn {
+  border-left-color: var(--bs-border-color);
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.cluster-switcher-btn:hover,
+.cluster-switcher-btn[aria-expanded="true"],
+.cluster-pin-btn:hover {
+  background: var(--bs-secondary-bg);
+  border-color: var(--bs-border-color);
+  color: var(--bs-body-color);
+}
+
+.cluster-bar--segmented .cluster-switcher-btn:hover,
+.cluster-bar--segmented .cluster-pin-btn:hover {
+  background: var(--bs-secondary-bg);
+  border-color: transparent;
+}
+
+.cluster-bar--segmented .cluster-switcher-btn:hover,
+.cluster-bar--segmented .cluster-switcher-btn[aria-expanded="true"] {
+  border-left-color: var(--bs-border-color);
+}
+
+.cluster-pin-btn.is-active,
+.cluster-pin-btn.is-active:hover {
+  background: var(--bs-primary-bg-subtle);
+  border-color: var(--bs-primary);
+  color: var(--bs-body-color);
+}
+
+.cluster-bar--segmented .cluster-pin-btn.is-active,
+.cluster-bar--segmented .cluster-pin-btn.is-active:hover {
+  background: var(--bs-body-bg);
+  border-color: var(--bs-primary);
+}
+
+.cluster-pin-name,
+.cluster-active-name,
+.cluster-option-name {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cluster-pin-name {
+  max-width: 10rem;
+}
+
+.cluster-active-name {
+  max-width: 17rem;
+}
+
+.cluster-switcher-label {
+  white-space: nowrap;
+}
+
+.cluster-kbd {
+  font-size: 0.6875rem;
+  padding: 0.1rem 0.35rem;
+  border-radius: var(--bs-border-radius-sm);
+  background: var(--bs-tertiary-bg);
+  color: var(--bs-secondary-color);
+  border: 1px solid var(--bs-border-color);
+  white-space: nowrap;
+}
+
+.cluster-dot {
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  border: 1.5px solid var(--bs-secondary-color);
+}
+
+.cluster-dot--connected {
+  border-color: var(--bs-success);
+  background: var(--bs-success);
+}
+
+.cluster-popover {
+  position: absolute;
+  top: calc(100% + 0.375rem);
+  left: 0;
+  right: auto;
+  z-index: 1050;
+  width: min(24rem, calc(100vw - 2rem));
+  background: var(--bs-body-bg);
+  color: var(--bs-body-color);
+  border: 1px solid var(--bs-border-color);
+  border-radius: var(--bs-border-radius-lg);
+  overflow: hidden;
+}
+
+.cluster-popover--end {
+  left: auto;
+  right: 0;
+}
+
+.cluster-popover-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem;
+  border-bottom: 1px solid var(--bs-border-color);
+}
+
+.cluster-popover-search-field {
+  position: relative;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.cluster-popover-search-icon {
+  position: absolute;
+  left: 0.625rem;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--bs-secondary-color);
+  font-size: 0.8125rem;
+  pointer-events: none;
+}
+
+.cluster-popover-search {
+  padding-left: 1.75rem;
+}
+
+.cluster-search-pin {
+  width: 1.75rem;
+  height: 1.75rem;
+  flex: 0 0 auto;
+}
+
+.cluster-popover-list {
+  list-style: none;
+  margin: 0;
+  padding: 0.25rem;
+  max-height: 18rem;
+  overflow-y: auto;
+}
+
+.cluster-popover-option {
+  padding: 0.4375rem 0.625rem;
+  border-radius: var(--bs-border-radius);
+  cursor: pointer;
+}
+
+/* Pointer hover and the keyboard cursor are deliberately DIFFERENT visual
+   states. Moving the mouse must never look like it moved the keyboard
+   selection (or the list momentarily shows two "selected" rows). The primary
+   subtle fill + accent bar belongs to the keyboard cursor only. */
+.cluster-popover-option:hover {
+  background: var(--bs-tertiary-bg);
+  color: var(--bs-body-color);
+}
+
+.cluster-popover-option.is-active {
+  background: var(--bs-primary-bg-subtle);
+  color: var(--bs-body-color);
+  box-shadow: inset 3px 0 0 var(--bs-primary);
+}
+
+.cluster-pin-toggle {
   display: inline-flex;
   align-items: center;
-  border-radius: 999px;
-  padding: 0.1875rem 0.625rem;
-  font-size: 0.8125rem;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--bs-border-radius);
+  background: transparent;
+  color: var(--bs-secondary-color);
+  cursor: pointer;
 }
 
-.cluster-status-dot {
-  font-size: 0.5rem;
-  vertical-align: middle;
+.cluster-pin-toggle:hover {
+  background: var(--bs-secondary-bg);
+  color: var(--bs-body-color);
+}
+
+.cluster-pin-toggle.is-pinned {
+  color: var(--bs-primary-text-emphasis);
+}
+
+.cluster-pin-toggle:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Pointer-only shortcut inside a cluster row. It is intentionally not a
+   button: options must not contain interactive descendants, and a 12-cluster
+   list would otherwise add 12 tab stops. The accessible pin toggle lives next
+   to the search field and acts on the highlighted row. */
+.cluster-row-pin {
+  cursor: pointer;
+  user-select: none;
+}
+
+.cluster-row-pin.is-busy {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.cluster-popover-footer {
+  padding: 0.5rem 0.625rem;
+  border-top: 1px solid var(--bs-border-color);
+  background: var(--bs-tertiary-bg);
+}
+
+.cluster-welcome-list {
+  overflow: hidden;
+  border-radius: var(--bs-border-radius);
+}
+
+.cluster-welcome-row {
+  transition: background-color 0.12s ease-in-out;
+}
+
+.cluster-welcome-row:hover {
+  background: var(--bs-tertiary-bg);
+}
+
+.cluster-welcome-main {
+  min-width: 0;
+  padding: 0.75rem 1rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cluster-welcome-main:hover {
+  color: inherit;
+}
+
+.cluster-welcome-main:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.cluster-welcome-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 24rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cluster-welcome-cta {
+  color: var(--bs-primary-text-emphasis);
+}
+
+/* Cluster manager rows: one primary text action plus quiet icon controls, and
+   a kebab menu for everything secondary. */
+.cluster-manager-row {
+  padding: 0.625rem 0.75rem;
+}
+
+.cluster-manager-row.is-current {
+  background: var(--bs-primary-bg-subtle);
+  box-shadow: inset 3px 0 0 var(--bs-primary);
+}
+
+.cluster-manager-name {
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(30rem, 100%);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cluster-manager-meta {
+  min-width: 0;
+}
+
+.cluster-manager-meta > span {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.cluster-row-action {
+  padding: 0.25rem 0.5rem;
+  border: 0;
+  border-radius: var(--bs-border-radius);
+  background: transparent;
+  color: var(--bs-primary-text-emphasis);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.cluster-row-action:hover {
+  background: var(--bs-primary-bg-subtle);
+  color: var(--bs-primary-text-emphasis);
+}
+
+.cluster-row-action:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.cluster-row-menu-btn {
+  opacity: 0.5;
+}
+
+.cluster-manager-row:hover .cluster-row-menu-btn,
+.cluster-row-menu-btn:focus-visible,
+.cluster-row-menu-btn[aria-expanded="true"] {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .cluster-row-menu-btn {
+    opacity: 1;
+  }
+}
+
+.cluster-edit-panel {
+  background: transparent;
+}
+
+.cluster-empty {
+  border: 1px dashed var(--bs-border-color);
+  border-radius: var(--bs-border-radius-lg);
+}
+
+.cluster-row-menu {
+  z-index: 1065;
+  min-width: 14rem;
 }
 
 /* Cluster manager modal — mirrors welcome-backdrop / LogTemplateDialog */

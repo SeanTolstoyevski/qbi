@@ -48,6 +48,44 @@ export function clusterDisplayName(cluster) {
   return cluster.displayName || cluster.alias || cluster.name || "";
 }
 
+/**
+ * Matches a cluster against a user query across display name, context name,
+ * alias, source filename, server URL, and environment label/short tag.
+ */
+export function matchesClusterQuery(cluster, rawQuery) {
+  const q = (rawQuery || "").trim().toLowerCase();
+  if (!q) return true;
+  if (!cluster) return false;
+  const env = envMeta(cluster.environment);
+  const fields = [
+    clusterDisplayName(cluster),
+    cluster.name,
+    cluster.alias,
+    cluster.sourceLabel,
+    cluster.server,
+    cluster.environment,
+    env?.label,
+    env?.short,
+  ];
+  return fields.some((f) => (f || "").toLowerCase().includes(q));
+}
+
+function clusterSortRank(cluster) {
+  if (cluster?.pinned) return 0;
+  if (cluster?.connected || cluster?.active) return 1;
+  return 2;
+}
+
+/**
+ * Returns a shallow copy sorted stably: pinned first, connected second,
+ * remaining clusters third. Relative order within each tier is preserved so
+ * switching between pinned or connected clusters never swaps their positions.
+ */
+export function sortClustersForDisplay(clusters) {
+  if (!Array.isArray(clusters)) return [];
+  return [...clusters].sort((a, b) => clusterSortRank(a) - clusterSortRank(b));
+}
+
 const loadingCatalog = ref(false);
 
 export function useClusters() {
@@ -62,9 +100,11 @@ export function useClusters() {
     setClusterError,
   } = useStore();
 
-  const quickSwitchClusters = computed(() =>
-    state.clusters.filter((c) => c.connected || c.pinned),
+  const orderedClusters = computed(() =>
+    sortClustersForDisplay(state.clusters),
   );
+
+  const pinnedClusters = computed(() => state.clusters.filter((c) => c.pinned));
 
   const hasMultipleSources = computed(
     () => state.sources.filter((s) => s.exists).length > 1,
@@ -254,12 +294,12 @@ export function useClusters() {
     }
   }
 
-  async function updateClusterPrefs(clusterId, prefs) {
+  async function updateClusterPrefs(clusterId, prefs, { message = "" } = {}) {
     setClusterError("");
     try {
       const updated = await api.updateClusterPrefs(clusterId, prefs);
       await refreshCatalog();
-      announce(`Cluster ${clusterDisplayName(updated)} updated.`);
+      announce(message || `Cluster ${clusterDisplayName(updated)} updated.`);
       return updated;
     } catch (e) {
       const msg = String(e);
@@ -269,17 +309,75 @@ export function useClusters() {
     }
   }
 
+  /**
+   * Pins or unpins a cluster without touching its alias or environment tag.
+   * Returns the updated cluster, or null when the request failed.
+   */
+  async function setClusterPinned(cluster, pinned) {
+    if (!cluster?.id) return null;
+    const name = clusterDisplayName(cluster);
+    return updateClusterPrefs(
+      cluster.id,
+      {
+        alias: cluster.alias || "",
+        environment: cluster.environment || "",
+        pinned: !!pinned,
+      },
+      { message: `${pinned ? "Pinned" : "Unpinned"} ${name}.` },
+    );
+  }
+
+  /**
+   * Switches directly to the pinned cluster at `index` (0-based, matching
+   * Ctrl+Alt+1..9). Announces politely if none are pinned or the slot is empty.
+   */
+  async function switchPinnedCluster(index) {
+    if (state.switchingClusterId) {
+      return { handled: true, switched: false };
+    }
+    const list = pinnedClusters.value;
+    if (list.length === 0) {
+      announce(
+        "No pinned clusters. Pin a cluster in Manage clusters to switch with Ctrl+Alt+1 to 9.",
+      );
+      return { handled: false, empty: true, switched: false };
+    }
+    if (index < 0 || index >= list.length) {
+      announce(
+        list.length === 1
+          ? "Only 1 pinned cluster."
+          : `Only ${list.length} pinned clusters.`,
+      );
+      return { handled: true, outOfRange: true, switched: false };
+    }
+    const target = list[index];
+    if (target.id === state.activeClusterId && state.connected) {
+      announce(`Already connected to ${clusterDisplayName(target)}.`);
+      return {
+        handled: true,
+        switched: false,
+        alreadyActive: true,
+        target,
+      };
+    }
+    const ok = await switchCluster(target.id);
+    return { handled: true, switched: ok, failed: !ok, target };
+  }
+
   return {
     loadingCatalog,
-    quickSwitchClusters,
+    orderedClusters,
+    pinnedClusters,
     hasMultipleSources,
     formatClusterOptionLabel,
     refreshCatalog,
     switchCluster,
     reconnectCluster,
     disconnectCluster,
+    switchPinnedCluster,
     addKubeconfigFiles,
     removeKubeconfigSource,
     updateClusterPrefs,
+    setClusterPinned,
   };
 }

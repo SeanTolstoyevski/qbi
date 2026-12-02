@@ -3,7 +3,7 @@ import { ref, computed, nextTick, watch, onMounted, onUnmounted } from "vue";
 import { useStore } from "./store.js";
 import { api } from "./api.js";
 import { usePortForwards } from "./usePortForwards.js";
-import { envMeta, clusterDisplayName } from "./useClusters.js";
+import { envMeta } from "./useClusters.js";
 import ContextBar from "./components/ContextBar.vue";
 import ClusterWelcomePanel from "./components/ClusterWelcomePanel.vue";
 import ForwardsView from "./components/ForwardsView.vue";
@@ -100,15 +100,9 @@ const headerEnvClass = computed(() =>
     ? `qba-env-header--${state.activeCluster.environment}`
     : "",
 );
-const activeClusterLabel = computed(() =>
-  clusterDisplayName(state.activeCluster || state.context),
-);
-const connectedClusterCount = computed(
-  () => state.clusters.filter((c) => c.connected).length,
-);
 
-function openClusterManager() {
-  contextBarRef.value?.openManager();
+function openClusterManager(openerEl) {
+  contextBarRef.value?.openManager(openerEl);
 }
 
 const topTabs = [
@@ -148,8 +142,55 @@ const tabs = [
 // aria-keyshortcuts each nav button advertises.
 const SECTION_SHORTCUTS = { 1: 0, 2: 1, 3: 2, 4: 3, 5: 4, 6: 5 };
 
+const NON_TEXT_INPUT_TYPES = new Set([
+  "button",
+  "checkbox",
+  "color",
+  "file",
+  "hidden",
+  "image",
+  "radio",
+  "range",
+  "reset",
+  "submit",
+]);
+
+function isWritableTextInput(el) {
+  if (!(el instanceof Element)) return false;
+  if (el.isContentEditable) return true;
+  if (el.tagName === "TEXTAREA") return !el.readOnly && !el.disabled;
+  if (el.tagName === "INPUT") {
+    const type = (el.getAttribute("type") || "text").toLowerCase();
+    return !NON_TEXT_INPUT_TYPES.has(type) && !el.readOnly && !el.disabled;
+  }
+  return false;
+}
+
+function getPinnedShortcutIndex(e) {
+  if (!(e.ctrlKey || e.metaKey) || !e.altKey || e.shiftKey) return -1;
+  if (isWritableTextInput(e.target)) {
+    // On Windows international/Turkish keyboards, AltGr sets ctrlKey+altKey
+    // and emits printable punctuation like [, ], {, }, #, $. Never hijack
+    // AltGr character entry inside writable text fields.
+    if (e.getModifierState?.("AltGraph") || !/^[1-9]$/.test(e.key)) {
+      return -1;
+    }
+  }
+  if (/^[1-9]$/.test(e.key)) {
+    return Number(e.key) - 1;
+  }
+  const codeMatch = /^Digit([1-9])$/.exec(e.code || "");
+  return codeMatch ? Number(codeMatch[1]) - 1 : -1;
+}
+
 function onGlobalKeydown(e) {
   if (showWelcome.value) return; // the wizard owns the keyboard while open
+  const pinIdx = getPinnedShortcutIndex(e);
+  if (pinIdx >= 0) {
+    e.preventDefault();
+    contextBarRef.value?.switchPinned?.(pinIdx);
+    return;
+  }
   if (e.key === "F1" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
     e.preventDefault();
     selectSection("help");
@@ -160,7 +201,15 @@ function onGlobalKeydown(e) {
     const list = namespaceListRef.value;
     if (list?.listReady) {
       e.preventDefault();
-      list.focusList();
+      if (section.value !== "namespace") {
+        section.value = "namespace";
+        try {
+          localStorage.setItem(SECTION_KEY, "namespace");
+        } catch {}
+        nextTick(() => list.focusList());
+      } else {
+        list.focusList();
+      }
     }
     return;
   }
@@ -235,37 +284,15 @@ function onTabKeydown(e) {
         :class="headerEnvClass"
       >
         <div
-          class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2"
+          class="d-flex flex-wrap align-items-center justify-content-between gap-2"
         >
           <div class="d-flex flex-wrap align-items-center gap-2">
             <h1 class="h5 mb-0">QBI</h1>
-            <span
-              v-if="state.connected && activeClusterLabel"
-              class="cluster-active-indicator d-inline-flex align-items-center gap-1 small"
-            >
-              <span class="text-body-secondary" aria-hidden="true">/</span>
-              <strong>{{ activeClusterLabel }}</strong>
-              <span
-                v-if="activeClusterEnv"
-                class="badge"
-                :class="activeClusterEnv.badgeClass"
-                >{{ activeClusterEnv.label }}</span
-              >
-              <span
-                v-if="state.activeCluster?.serverVersion"
-                class="text-body-secondary"
-                >{{ state.activeCluster.serverVersion }}</span
-              >
-              <span
-                v-if="connectedClusterCount > 1"
-                class="badge text-bg-secondary"
-                >{{ connectedClusterCount }} connected</span
-              >
-            </span>
+            <ContextBar ref="contextBarRef" />
           </div>
 
           <div class="d-flex flex-wrap align-items-center gap-2">
-            <nav class="header-nav">
+            <nav class="header-nav" aria-label="Main sections">
               <ul class="nav nav-pills">
                 <li v-for="(s, idx) in topTabs" :key="s" class="nav-item">
                   <button
@@ -290,7 +317,6 @@ function onTabKeydown(e) {
             </nav>
           </div>
         </div>
-        <ContextBar ref="contextBarRef" />
       </header>
 
       <div
@@ -303,13 +329,22 @@ function onTabKeydown(e) {
 
       <div class="app-body container-fluid py-3">
         <div class="row g-3 h-100">
-          <nav class="col-12 col-md-3 col-lg-2 h-100" aria-label="Namespaces">
+          <nav
+            v-show="state.connected && section === 'namespace'"
+            class="col-12 col-md-3 col-lg-2 h-100"
+            aria-label="Namespaces"
+          >
             <NamespaceList ref="namespaceListRef" />
           </nav>
 
           <main
             id="main-content"
-            class="col-12 col-md-9 col-lg-10 h-100 scroll-pane"
+            :class="[
+              state.connected && section === 'namespace'
+                ? 'col-12 col-md-9 col-lg-10'
+                : 'col-12',
+              'h-100 scroll-pane',
+            ]"
           >
             <div v-show="section === 'cluster'">
               <h2

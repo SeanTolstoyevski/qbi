@@ -7,7 +7,8 @@ dashboard clutter, or walls of auto-generated YAML — built keyboard-first for
 screen-reader users, and comfortable for everyone.
 [Read why it exists](docs/motivation.md).
 
-> **Status:** `0.2.1-beta` — actively developed, built with Go, Vue 3 and Wails v3.
+> **Status:** beta - actively developed.
+
 
 ## What it does
 
@@ -60,7 +61,6 @@ dependencies, direct `go build` flags, running tests and project layout.
   source, testing and codebase overview
 - [Logging, Settings & Security](docs/logging-and-security.md) — safety
   guarantees, persisted preferences and redacted diagnostic logs
-- [AGENTS.md](AGENTS.md) — guidelines for LLM coding agents
 
 ## License
 

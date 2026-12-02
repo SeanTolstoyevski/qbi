@@ -2,9 +2,10 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import { nextTick, defineComponent, h } from "vue";
 
-const { nsFocusList, focusSwitcher } = vi.hoisted(() => ({
+const { nsFocusList, focusSwitcher, switchPinned } = vi.hoisted(() => ({
   nsFocusList: vi.fn(),
   focusSwitcher: vi.fn(),
+  switchPinned: vi.fn(),
 }));
 
 vi.mock("../api.js", () => ({
@@ -23,7 +24,7 @@ import App from "../App.vue";
 import { useStore } from "../store.js";
 import { api } from "../api.js";
 
-const { setConnection, setNamespace } = useStore();
+const { setConnection, clearConnection, setNamespace } = useStore();
 
 const NamespaceListStub = defineComponent({
   name: "NamespaceListStub",
@@ -38,7 +39,7 @@ const NamespaceListStub = defineComponent({
 const ContextBarStub = defineComponent({
   name: "ContextBarStub",
   setup() {
-    return { focusSwitcher, openManager: vi.fn() };
+    return { focusSwitcher, openManager: vi.fn(), switchPinned };
   },
   render() {
     return h("div", { class: "context-bar-stub" }, "context-bar");
@@ -189,11 +190,19 @@ describe("App - screen shortcuts", () => {
     w.unmount();
   });
 
-  it("Ctrl+E asks the namespace list to take focus when it is ready", async () => {
+  it("Ctrl+E asks the namespace list to take focus and switches from other sections", async () => {
     const w = mountApp();
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "4", ctrlKey: true }),
+    );
+    await nextTick();
+    expect(w.find("#section-heading-about").isVisible()).toBe(true);
+
     window.dispatchEvent(
       new KeyboardEvent("keydown", { key: "e", ctrlKey: true }),
     );
+    await nextTick();
+    expect(w.find("#section-heading-namespace").isVisible()).toBe(true);
     expect(nsFocusList).toHaveBeenCalledTimes(1);
     w.unmount();
   });
@@ -206,10 +215,52 @@ describe("App - screen shortcuts", () => {
     expect(focusSwitcher).toHaveBeenCalledTimes(1);
     w.unmount();
   });
+
+  it("Ctrl+Alt+1..9 switches to pinned clusters (including Windows international key codes)", async () => {
+    const w = mountApp();
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "1", ctrlKey: true, altKey: true }),
+    );
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: ">",
+        code: "Digit2",
+        ctrlKey: true,
+        altKey: true,
+      }),
+    );
+    expect(switchPinned).toHaveBeenNthCalledWith(1, 0);
+    expect(switchPinned).toHaveBeenNthCalledWith(2, 1);
+    w.unmount();
+  });
+
+  it("does not intercept AltGr character input inside text fields or Ctrl+Tab", async () => {
+    const w = mountApp();
+    const input = document.createElement("input");
+    document.body.appendChild(input);
+    input.focus();
+
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "[",
+        code: "Digit8",
+        ctrlKey: true,
+        altKey: true,
+        bubbles: true,
+      }),
+    );
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Tab", ctrlKey: true }),
+    );
+
+    expect(switchPinned).not.toHaveBeenCalled();
+    input.remove();
+    w.unmount();
+  });
 });
 
-describe("App - active cluster header indicator", () => {
-  it("shows the active cluster name, environment badge and accent class", async () => {
+describe("App - active cluster header accent and sidebar visibility", () => {
+  it("applies the environment accent class on the header without a redundant static indicator", async () => {
     setConnection({
       id: "file::prod.yaml::default",
       name: "default",
@@ -220,9 +271,34 @@ describe("App - active cluster header indicator", () => {
     const w = mountApp();
     await nextTick();
     expect(w.find("header").classes()).toContain("qba-env-header--production");
-    expect(w.find(".cluster-active-indicator").text()).toContain("Prod EU");
-    expect(w.find(".cluster-active-indicator").text()).toContain("Production");
-    expect(w.find(".cluster-active-indicator").text()).toContain("v1.30.0");
+    expect(w.find(".cluster-active-indicator").exists()).toBe(false);
+    w.unmount();
+  });
+
+  it("shows the Namespaces sidebar only when connected and on the namespace section", async () => {
+    const w = mountApp();
+    await nextTick();
+    const nsNav = w.find('nav[aria-label="Namespaces"]');
+    const main = w.find("#main-content");
+    expect(nsNav.isVisible()).toBe(true);
+    expect(main.classes()).toContain("col-md-9");
+
+    // Switching to another section hides the sidebar and expands main.
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "3", ctrlKey: true }),
+    );
+    await nextTick();
+    expect(nsNav.isVisible()).toBe(false);
+    expect(main.classes()).toContain("col-12");
+
+    // Returning to namespace while disconnected keeps the sidebar hidden.
+    clearConnection();
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "2", ctrlKey: true }),
+    );
+    await nextTick();
+    expect(nsNav.isVisible()).toBe(false);
+    expect(main.classes()).toContain("col-12");
     w.unmount();
   });
 });
