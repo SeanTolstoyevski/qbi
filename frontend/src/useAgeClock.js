@@ -13,24 +13,16 @@ import { earliestAgeBoundaryMs, parseTimestampMs } from "./age.js";
 // 60s after silent OS sleep/wake or NTP clock steps.
 export const MAX_TIMEOUT_MS = 60_000;
 
-/**
- * Shared boundary-aligned reactive clock for live-updating age displays.
- *
- * Returns a plain object `{ now: readonly(nowRef) }` so parents can pass it
- * down to <LiveAge> without reading `now.value` during their own render pass.
- */
+// Shared boundary-aligned clock returning `{ now: readonly(nowRef) }` so
+// parents pass it to <LiveAge> without reading `now.value` during render.
 export function useAgeClock(timestampsSource, activeSource = () => true) {
   const now = ref(Date.now());
 
   const parsedTimestamps = computed(() => {
     const raw = toValue(timestampsSource);
-    if (!Array.isArray(raw)) return [];
-    const parsed = [];
-    for (const value of raw) {
-      const ms = parseTimestampMs(value);
-      if (ms !== null) parsed.push(ms);
-    }
-    return parsed;
+    return Array.isArray(raw)
+      ? raw.map(parseTimestampMs).filter((ms) => ms !== null)
+      : [];
   });
 
   const isActive = computed(() => Boolean(toValue(activeSource)));
@@ -39,12 +31,8 @@ export function useAgeClock(timestampsSource, activeSource = () => true) {
   let timerId = null;
   let scheduledBoundaryMs = null;
 
-  function isVisible() {
-    return !(typeof document !== "undefined" && document.hidden);
-  }
-
   function isRunning() {
-    return mounted && isActive.value && isVisible();
+    return mounted && isActive.value && !document.hidden;
   }
 
   function clearTimer() {
@@ -55,43 +43,7 @@ export function useAgeClock(timestampsSource, activeSource = () => true) {
     scheduledBoundaryMs = null;
   }
 
-  function scheduleFrom(referenceNow) {
-    clearTimer();
-    if (!isRunning() || parsedTimestamps.value.length === 0) return;
-
-    const nextBoundary = earliestAgeBoundaryMs(
-      parsedTimestamps.value,
-      referenceNow,
-    );
-    if (nextBoundary === null) return;
-
-    scheduledBoundaryMs = nextBoundary;
-    const delay = Math.max(
-      1,
-      Math.min(MAX_TIMEOUT_MS, nextBoundary - referenceNow),
-    );
-    timerId = setTimeout(onTick, delay);
-  }
-
-  function onTick() {
-    timerId = null;
-    if (!isRunning() || parsedTimestamps.value.length === 0) {
-      scheduledBoundaryMs = null;
-      return;
-    }
-    const current = Date.now();
-    const targetBoundary = scheduledBoundaryMs;
-    if (
-      targetBoundary === null ||
-      current >= targetBoundary ||
-      current < now.value
-    ) {
-      now.value = current;
-    }
-    scheduleFrom(current);
-  }
-
-  function syncAndSchedule({ force = false } = {}) {
+  function syncAndSchedule(force = false) {
     if (!isRunning() || parsedTimestamps.value.length === 0) {
       clearTimer();
       return;
@@ -105,19 +57,26 @@ export function useAgeClock(timestampsSource, activeSource = () => true) {
     ) {
       now.value = current;
     }
-    scheduleFrom(current);
+    clearTimer();
+    const nextBoundary = earliestAgeBoundaryMs(parsedTimestamps.value, current);
+    if (nextBoundary === null) return;
+    scheduledBoundaryMs = nextBoundary;
+    const delay = Math.max(1, Math.min(MAX_TIMEOUT_MS, nextBoundary - current));
+    timerId = setTimeout(onTick, delay);
+  }
+
+  function onTick() {
+    timerId = null;
+    syncAndSchedule();
   }
 
   function onVisibilityChange() {
-    if (typeof document !== "undefined" && document.hidden) {
-      clearTimer();
-    } else {
-      syncAndSchedule({ force: true });
-    }
+    if (document.hidden) clearTimer();
+    else syncAndSchedule(true);
   }
 
   function onWindowFocus() {
-    syncAndSchedule({ force: false });
+    syncAndSchedule();
   }
 
   watch([isActive, parsedTimestamps], ([active, ts], [prevActive, prevTs]) => {
@@ -129,29 +88,21 @@ export function useAgeClock(timestampsSource, activeSource = () => true) {
     ) {
       return;
     }
-    syncAndSchedule({ force: true });
+    syncAndSchedule(true);
   });
 
   onMounted(() => {
     mounted = true;
-    if (typeof document !== "undefined") {
-      document.addEventListener("visibilitychange", onVisibilityChange);
-    }
-    if (typeof window !== "undefined") {
-      window.addEventListener("focus", onWindowFocus);
-    }
-    syncAndSchedule({ force: true });
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("focus", onWindowFocus);
+    syncAndSchedule(true);
   });
 
   onUnmounted(() => {
     mounted = false;
     clearTimer();
-    if (typeof document !== "undefined") {
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-    }
-    if (typeof window !== "undefined") {
-      window.removeEventListener("focus", onWindowFocus);
-    }
+    document.removeEventListener("visibilitychange", onVisibilityChange);
+    window.removeEventListener("focus", onWindowFocus);
   });
 
   return { now: readonly(now) };

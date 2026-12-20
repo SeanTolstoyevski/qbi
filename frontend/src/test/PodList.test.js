@@ -1,4 +1,12 @@
-import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  vi,
+  beforeAll,
+  beforeEach,
+  afterEach,
+} from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import { nextTick } from "vue";
 
@@ -538,152 +546,130 @@ describe("PodList - network files (experimental submenu)", () => {
 });
 
 describe("PodList - live age column", () => {
+  let w;
+
+  afterEach(() => {
+    w?.unmount();
+    w = undefined;
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
   it("ticks the Age column automatically without re-calling listPods", async () => {
     vi.useFakeTimers();
-    let w;
-    try {
-      const start = Date.UTC(2026, 5, 15, 12, 0, 58);
-      const createdAt = new Date(Date.UTC(2026, 5, 15, 12, 0, 0)).toISOString();
-      vi.setSystemTime(start);
+    const start = Date.UTC(2026, 5, 15, 12, 0, 58);
+    const createdAt = new Date(Date.UTC(2026, 5, 15, 12, 0, 0)).toISOString();
+    vi.setSystemTime(start);
 
-      api.listPods.mockClear();
-      api.listPods.mockResolvedValue([{ ...PODS[0], createdAt }]);
-      w = mount(PodList, { attachTo: document.body });
-      await flushPromises();
-      expect(api.listPods).toHaveBeenCalledTimes(1);
+    api.listPods.mockClear();
+    api.listPods.mockResolvedValue([{ ...PODS[0], createdAt }]);
+    w = mount(PodList, { attachTo: document.body });
+    await flushPromises();
+    expect(api.listPods).toHaveBeenCalledTimes(1);
 
-      const time = w.find("td.age-cell time");
-      expect(time.text()).toBe("58s");
-      expect(time.attributes("datetime")).toBe(createdAt);
+    const time = w.find("td.age-cell time");
+    expect(time.text()).toBe("58s");
+    expect(time.attributes("datetime")).toBe(createdAt);
 
-      vi.advanceTimersByTime(1000);
-      await nextTick();
-      expect(time.text()).toBe("59s");
+    vi.advanceTimersByTime(1000);
+    await nextTick();
+    expect(time.text()).toBe("59s");
 
-      vi.advanceTimersByTime(1000);
-      await nextTick();
-      expect(time.text()).toBe("1m");
-      expect(api.listPods).toHaveBeenCalledTimes(1);
-    } finally {
-      w?.unmount();
-      vi.useRealTimers();
-    }
+    vi.advanceTimersByTime(1000);
+    await nextTick();
+    expect(time.text()).toBe("1m");
+    expect(api.listPods).toHaveBeenCalledTimes(1);
   });
 
   it("stops 1s updates when a sub-minute pod is filtered out and catches up when revealed", async () => {
     vi.useFakeTimers();
-    let w;
-    try {
-      const start = Date.UTC(2026, 5, 15, 12, 0, 10);
-      const youngCreatedAt = new Date(start - 10_000).toISOString();
-      const oldCreatedAt = new Date(start - 2 * 86_400_000).toISOString();
-      vi.setSystemTime(start);
+    const start = Date.UTC(2026, 5, 15, 12, 0, 10);
+    const youngCreatedAt = new Date(start - 10_000).toISOString();
+    const oldCreatedAt = new Date(start - 2 * 86_400_000).toISOString();
+    vi.setSystemTime(start);
 
-      api.listPods.mockResolvedValue([
-        { ...PODS[0], name: "old-pod", createdAt: oldCreatedAt },
-        {
-          ...PODS[1],
-          name: "young-pod",
-          createdAt: youngCreatedAt,
-        },
-      ]);
-      w = mount(PodList, { attachTo: document.body });
-      await flushPromises();
+    api.listPods.mockResolvedValue([
+      { ...PODS[0], name: "old-pod", createdAt: oldCreatedAt },
+      { ...PODS[1], name: "young-pod", createdAt: youngCreatedAt },
+    ]);
+    w = mount(PodList, { attachTo: document.body });
+    await flushPromises();
 
-      const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
-      await w.find("#pod-filter").setValue("old-pod");
-      await nextTick();
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+    await w.find("#pod-filter").setValue("old-pod");
+    await nextTick();
 
-      // Only the 2d-old pod remains, so scheduling drops to the 60s cap.
-      expect(setTimeoutSpy.mock.calls.at(-1)[1]).toBe(60_000);
+    // Only the 2d-old pod remains, so scheduling drops to the 60s cap.
+    expect(setTimeoutSpy.mock.calls.at(-1)[1]).toBe(60_000);
 
-      vi.advanceTimersByTime(15_000);
-      await nextTick();
+    vi.advanceTimersByTime(15_000);
+    await nextTick();
 
-      await w.find("#pod-filter").setValue("");
-      await nextTick();
+    await w.find("#pod-filter").setValue("");
+    await nextTick();
 
-      const rows = w.findAll("tbody tr");
-      const youngRow = rows.find((r) => r.text().includes("young-pod"));
-      expect(youngRow.find("td.age-cell").text()).toBe("25s");
-    } finally {
-      w?.unmount();
-      vi.useRealTimers();
-    }
+    const youngRow = w
+      .findAll("tbody tr")
+      .find((r) => r.text().includes("young-pod"));
+    expect(youngRow.find("td.age-cell").text()).toBe("25s");
   });
 
   it("pauses when active is false and catches up immediately when active becomes true", async () => {
     vi.useFakeTimers();
-    let w;
-    try {
-      const start = Date.UTC(2026, 5, 15, 12, 0, 10);
-      const createdAt = new Date(start - 10_000).toISOString();
-      vi.setSystemTime(start);
+    const start = Date.UTC(2026, 5, 15, 12, 0, 10);
+    const createdAt = new Date(start - 10_000).toISOString();
+    vi.setSystemTime(start);
 
-      api.listPods.mockResolvedValue([{ ...PODS[0], createdAt }]);
-      w = mount(PodList, {
-        props: { active: true },
-        attachTo: document.body,
-      });
-      await flushPromises();
-      expect(w.find("td.age-cell").text()).toBe("10s");
+    api.listPods.mockResolvedValue([{ ...PODS[0], createdAt }]);
+    w = mount(PodList, {
+      props: { active: true },
+      attachTo: document.body,
+    });
+    await flushPromises();
+    expect(w.find("td.age-cell").text()).toBe("10s");
 
-      await w.setProps({ active: false });
-      vi.advanceTimersByTime(12_000);
-      await nextTick();
-      expect(w.find("td.age-cell").text()).toBe("10s");
+    await w.setProps({ active: false });
+    vi.advanceTimersByTime(12_000);
+    await nextTick();
+    expect(w.find("td.age-cell").text()).toBe("10s");
 
-      await w.setProps({ active: true });
-      await nextTick();
-      expect(w.find("td.age-cell").text()).toBe("22s");
-    } finally {
-      w?.unmount();
-      vi.useRealTimers();
-    }
+    await w.setProps({ active: true });
+    await nextTick();
+    expect(w.find("td.age-cell").text()).toBe("22s");
   });
 
   it("does not disrupt an open Actions menu or Experimental submenu during age ticks", async () => {
     vi.useFakeTimers();
-    let w;
-    try {
-      setExperimental(true);
-      const start = Date.UTC(2026, 5, 15, 12, 0, 10);
-      const createdAt = new Date(start - 10_000).toISOString();
-      vi.setSystemTime(start);
+    setExperimental(true);
+    const start = Date.UTC(2026, 5, 15, 12, 0, 10);
+    const createdAt = new Date(start - 10_000).toISOString();
+    vi.setSystemTime(start);
 
-      api.listPods.mockResolvedValue([{ ...PODS[0], createdAt }]);
-      w = mount(PodList, { attachTo: document.body });
-      await flushPromises();
+    api.listPods.mockResolvedValue([{ ...PODS[0], createdAt }]);
+    w = mount(PodList, { attachTo: document.body });
+    await flushPromises();
 
-      await openActions(w);
-      await findBtn(w, "Experimental").trigger("click");
-      await nextTick();
-      await nextTick();
+    await openActions(w);
+    await findBtn(w, "Experimental").trigger("click");
+    await nextTick();
+    await nextTick();
 
-      const focusedBefore = document.activeElement;
-      expect(focusedBefore?.textContent).toContain("Network files");
+    const focusedBefore = document.activeElement;
+    expect(focusedBefore?.textContent).toContain("Network files");
 
-      vi.advanceTimersByTime(3000);
-      await nextTick();
+    vi.advanceTimersByTime(3000);
+    await nextTick();
 
-      expect(w.find("td.age-cell").text()).toBe("13s");
-      expect(w.find('[role="menu"] [role="menu"]').exists()).toBe(true);
-      expect(document.activeElement).toBe(focusedBefore);
-    } finally {
-      w?.unmount();
-      vi.useRealTimers();
-    }
+    expect(w.find("td.age-cell").text()).toBe("13s");
+    expect(w.find('[role="menu"] [role="menu"]').exists()).toBe(true);
+    expect(document.activeElement).toBe(focusedBefore);
   });
 
   it("renders em dash when createdAt is empty", async () => {
     api.listPods.mockResolvedValue([{ ...PODS[0], createdAt: "" }]);
-    const w = mount(PodList, { attachTo: document.body });
-    try {
-      await flushPromises();
-      expect(w.find("td.age-cell time").exists()).toBe(false);
-      expect(w.find("td.age-cell").text()).toBe("—");
-    } finally {
-      w.unmount();
-    }
+    w = mount(PodList, { attachTo: document.body });
+    await flushPromises();
+    expect(w.find("td.age-cell time").exists()).toBe(false);
+    expect(w.find("td.age-cell").text()).toBe("—");
   });
 });

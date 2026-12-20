@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import PodDetail from "../components/PodDetail.vue";
 import { api } from "../api.js";
@@ -217,50 +217,48 @@ describe("PodDetail - port forwarding", () => {
 });
 
 describe("PodDetail - live age", () => {
+  let w;
+
+  afterEach(() => {
+    w?.unmount();
+    w = undefined;
+    vi.useRealTimers();
+  });
+
   it("ticks live age from detail.createdAt without refetching and pauses when inactive", async () => {
     vi.useFakeTimers();
-    let w;
-    try {
-      const start = Date.UTC(2026, 5, 15, 12, 0, 58);
-      const createdAt = new Date(Date.UTC(2026, 5, 15, 12, 0, 0)).toISOString();
-      vi.setSystemTime(start);
+    const start = Date.UTC(2026, 5, 15, 12, 0, 58);
+    const createdAt = new Date(Date.UTC(2026, 5, 15, 12, 0, 0)).toISOString();
+    vi.setSystemTime(start);
 
-      api.getPod.mockResolvedValue({ ...POD, createdAt });
-      w = await mountDetail({ active: true });
-      expect(api.getPod).toHaveBeenCalledTimes(1);
+    api.getPod.mockResolvedValue({ ...POD, createdAt });
+    w = await mountDetail({ active: true });
+    expect(api.getPod).toHaveBeenCalledTimes(1);
 
-      const time = w.find("dd.age-cell time");
-      expect(time.text()).toBe("58s");
-      expect(time.attributes("datetime")).toBe(createdAt);
+    const time = w.find("dd.age-cell time");
+    expect(time.text()).toBe("58s");
+    expect(time.attributes("datetime")).toBe(createdAt);
 
-      vi.advanceTimersByTime(2000);
-      await w.vm.$nextTick();
-      expect(time.text()).toBe("1m");
-      expect(api.getPod).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(2000);
+    await w.vm.$nextTick();
+    expect(time.text()).toBe("1m");
+    expect(api.getPod).toHaveBeenCalledTimes(1);
 
-      await w.setProps({ active: false });
-      vi.advanceTimersByTime(120_000);
-      await w.vm.$nextTick();
-      expect(time.text()).toBe("1m");
+    await w.setProps({ active: false });
+    vi.advanceTimersByTime(120_000);
+    await w.vm.$nextTick();
+    expect(time.text()).toBe("1m");
 
-      await w.setProps({ active: true });
-      await w.vm.$nextTick();
-      expect(time.text()).toBe("3m");
-      expect(api.getPod).toHaveBeenCalledTimes(1);
-    } finally {
-      w?.unmount();
-      vi.useRealTimers();
-    }
+    await w.setProps({ active: true });
+    await w.vm.$nextTick();
+    expect(time.text()).toBe("3m");
+    expect(api.getPod).toHaveBeenCalledTimes(1);
   });
 
   it("renders em dash inside a span when createdAt is empty", async () => {
     api.getPod.mockResolvedValue({ ...POD, createdAt: "" });
-    const w = await mountDetail();
-    try {
-      expect(w.find("dd.age-cell time").exists()).toBe(false);
-      expect(w.find("dd.age-cell span").text()).toBe("—");
-    } finally {
-      w.unmount();
-    }
+    w = await mountDetail();
+    expect(w.find("dd.age-cell time").exists()).toBe(false);
+    expect(w.find("dd.age-cell span").text()).toBe("—");
   });
 });

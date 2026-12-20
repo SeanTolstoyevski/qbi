@@ -9,11 +9,6 @@ const props = defineProps({
 
 const createdAtMs = computed(() => parseTimestampMs(props.createdAt));
 
-// HTML <time datetime> requires uppercase T and Z for global date-time strings.
-const normalizedDatetime = computed(() =>
-  props.createdAt.replace("t", "T").replace("z", "Z"),
-);
-
 const tooltip = computed(() =>
   createdAtMs.value !== null ? formatCreatedTooltip(createdAtMs.value) : "",
 );
@@ -22,14 +17,14 @@ const displayAge = computed(() => {
   if (createdAtMs.value === null) {
     return "—";
   }
-  return formatAge(createdAtMs.value, props.clock?.now?.value ?? Date.now());
+  return formatAge(createdAtMs.value, props.clock.now.value);
 });
 </script>
 
 <template>
   <time
     v-if="createdAtMs !== null"
-    :datetime="normalizedDatetime"
+    :datetime="createdAt"
     :title="tooltip || undefined"
     >{{ displayAge }}</time
   >

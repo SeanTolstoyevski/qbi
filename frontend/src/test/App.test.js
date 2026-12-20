@@ -441,21 +441,26 @@ describe("App - welcome wizard", () => {
 });
 
 describe("App - PodsView active state", () => {
-  it("marks PodsView active only when on namespace pods tab with welcome closed", async () => {
-    const PodsViewStub = defineComponent({
-      name: "PodsViewStub",
-      props: { active: { type: Boolean, default: true } },
-      render() {
-        return h("div", {
-          class: "pods-view-stub",
-          "data-active": String(this.active),
-        });
-      },
-    });
-    const w = mount(App, {
+  const PodsViewStub = defineComponent({
+    name: "PodsViewStub",
+    props: { active: { type: Boolean, default: true } },
+    render() {
+      return h("div", {
+        class: "pods-view-stub",
+        "data-active": String(this.active),
+      });
+    },
+  });
+
+  function mountWithPodsStub() {
+    return mount(App, {
       attachTo: document.body,
       global: { stubs: { ...stubs, PodsView: PodsViewStub } },
     });
+  }
+
+  it("marks PodsView active only on the namespace pods tab", async () => {
+    const w = mountWithPodsStub();
     await flushPromises();
 
     // Ensure starting state is the pods tab.
@@ -479,19 +484,25 @@ describe("App - PodsView active state", () => {
     await nextTick();
     expect(w.find(".pods-view-stub").attributes("data-active")).toBe("false");
     w.unmount();
+  });
 
-    // Open welcome wizard pauses PodsView.
+  it("pauses PodsView while the welcome wizard is open and activates it on dismiss", async () => {
     api.getSettings.mockResolvedValueOnce({
       autoRefresh: false,
       welcomeSeen: false,
       experimental: false,
     });
-    const w2 = mount(App, {
-      attachTo: document.body,
-      global: { stubs: { ...stubs, PodsView: PodsViewStub } },
-    });
+    const w = mountWithPodsStub();
     await flushPromises();
-    expect(w2.find(".pods-view-stub").attributes("data-active")).toBe("false");
-    w2.unmount();
+
+    expect(w.find('[role="dialog"]').exists()).toBe(true);
+    expect(w.find(".pods-view-stub").attributes("data-active")).toBe("false");
+
+    await w.find(".btn-close").trigger("click");
+    await flushPromises();
+
+    expect(w.find('[role="dialog"]').exists()).toBe(false);
+    expect(w.find(".pods-view-stub").attributes("data-active")).toBe("true");
+    w.unmount();
   });
 });
