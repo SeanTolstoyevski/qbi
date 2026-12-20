@@ -461,7 +461,13 @@ function onTabKeydown(e) {
                     role="tabpanel"
                     aria-labelledby="tab-pods"
                   >
-                    <PodsView />
+                    <PodsView
+                      :active="
+                        section === 'namespace' &&
+                        activeTab === 'pods' &&
+                        !showWelcome
+                      "
+                    />
                   </div>
 
                   <div

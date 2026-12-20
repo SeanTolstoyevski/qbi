@@ -57,7 +57,7 @@ type PodInfo struct {
 	Phase      string   `json:"phase"`
 	Ready      string   `json:"ready"`
 	Restarts   int32    `json:"restarts"`
-	Age        string   `json:"age"`
+	CreatedAt  string   `json:"createdAt"`
 	Node       string   `json:"node"`
 	Owner      string   `json:"owner"` // e.g. "ReplicaSet/my-deploy-6f8c", empty for bare pods
 	Containers []string `json:"containers"`
@@ -91,7 +91,7 @@ type PodDetail struct {
 	HostIP      string                `json:"hostIP"`
 	ServiceAcct string                `json:"serviceAccount"`
 	QOSClass    string                `json:"qosClass"`
-	Age         string                `json:"age"`
+	CreatedAt   string                `json:"createdAt"`
 	Labels      map[string]string     `json:"labels"`
 	Ports       []int32               `json:"ports"` // container ports (deduped, sorted)
 	Conditions  []PodConditionInfo    `json:"conditions"`

@@ -439,3 +439,59 @@ describe("App - welcome wizard", () => {
     w.unmount();
   });
 });
+
+describe("App - PodsView active state", () => {
+  it("marks PodsView active only when on namespace pods tab with welcome closed", async () => {
+    const PodsViewStub = defineComponent({
+      name: "PodsViewStub",
+      props: { active: { type: Boolean, default: true } },
+      render() {
+        return h("div", {
+          class: "pods-view-stub",
+          "data-active": String(this.active),
+        });
+      },
+    });
+    const w = mount(App, {
+      attachTo: document.body,
+      global: { stubs: { ...stubs, PodsView: PodsViewStub } },
+    });
+    await flushPromises();
+
+    // Ensure starting state is the pods tab.
+    await w.find("#tab-pods").trigger("click");
+    await nextTick();
+    expect(w.find(".pods-view-stub").attributes("data-active")).toBe("true");
+
+    // Switching to another resource tab pauses PodsView.
+    await w.find("#tab-secrets").trigger("click");
+    await nextTick();
+    expect(w.find(".pods-view-stub").attributes("data-active")).toBe("false");
+
+    await w.find("#tab-pods").trigger("click");
+    await nextTick();
+    expect(w.find(".pods-view-stub").attributes("data-active")).toBe("true");
+
+    // Switching to another top-level section pauses PodsView.
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "3", ctrlKey: true }),
+    );
+    await nextTick();
+    expect(w.find(".pods-view-stub").attributes("data-active")).toBe("false");
+    w.unmount();
+
+    // Open welcome wizard pauses PodsView.
+    api.getSettings.mockResolvedValueOnce({
+      autoRefresh: false,
+      welcomeSeen: false,
+      experimental: false,
+    });
+    const w2 = mount(App, {
+      attachTo: document.body,
+      global: { stubs: { ...stubs, PodsView: PodsViewStub } },
+    });
+    await flushPromises();
+    expect(w2.find(".pods-view-stub").attributes("data-active")).toBe("false");
+    w2.unmount();
+  });
+});

@@ -9,6 +9,10 @@ import PodFilesView from "./PodFilesView.vue";
 
 const { state } = useStore();
 
+const props = defineProps({
+  active: { type: Boolean, default: true },
+});
+
 const logTarget = ref(null); // { pod, container }
 const detailPod = ref(null); // pod name
 const yamlPod = ref(null); // pod name for YAML view
@@ -96,6 +100,7 @@ const anyPodPanel = computed(
   <div class="row g-3">
     <div :class="[anyPodPanel ? 'col-lg-6' : 'col-12', 'grid-col']">
       <PodList
+        :active="props.active"
         @view-logs="openLogs"
         @view-details="openDetails"
         @view-yaml="openPodYaml"
@@ -108,6 +113,7 @@ const anyPodPanel = computed(
         :namespace="state.namespace"
         :pod="detailPod"
         :opener="panelOpener"
+        :active="props.active"
         @close="closeDetails"
       />
     </div>

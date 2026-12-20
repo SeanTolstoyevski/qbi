@@ -23,7 +23,7 @@ const POD = {
   hostIP: "192.168.1.10",
   serviceAccount: "default",
   qosClass: "Burstable",
-  age: "3h",
+  createdAt: "2024-06-15T12:00:00Z",
   containers: [
     {
       name: "app",
@@ -212,6 +212,55 @@ describe("PodDetail - port forwarding", () => {
     } finally {
       setExperimental(false);
       w?.unmount();
+    }
+  });
+});
+
+describe("PodDetail - live age", () => {
+  it("ticks live age from detail.createdAt without refetching and pauses when inactive", async () => {
+    vi.useFakeTimers();
+    let w;
+    try {
+      const start = Date.UTC(2026, 5, 15, 12, 0, 58);
+      const createdAt = new Date(Date.UTC(2026, 5, 15, 12, 0, 0)).toISOString();
+      vi.setSystemTime(start);
+
+      api.getPod.mockResolvedValue({ ...POD, createdAt });
+      w = await mountDetail({ active: true });
+      expect(api.getPod).toHaveBeenCalledTimes(1);
+
+      const time = w.find("dd.age-cell time");
+      expect(time.text()).toBe("58s");
+      expect(time.attributes("datetime")).toBe(createdAt);
+
+      vi.advanceTimersByTime(2000);
+      await w.vm.$nextTick();
+      expect(time.text()).toBe("1m");
+      expect(api.getPod).toHaveBeenCalledTimes(1);
+
+      await w.setProps({ active: false });
+      vi.advanceTimersByTime(120_000);
+      await w.vm.$nextTick();
+      expect(time.text()).toBe("1m");
+
+      await w.setProps({ active: true });
+      await w.vm.$nextTick();
+      expect(time.text()).toBe("3m");
+      expect(api.getPod).toHaveBeenCalledTimes(1);
+    } finally {
+      w?.unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it("renders em dash inside a span when createdAt is empty", async () => {
+    api.getPod.mockResolvedValue({ ...POD, createdAt: "" });
+    const w = await mountDetail();
+    try {
+      expect(w.find("dd.age-cell time").exists()).toBe(false);
+      expect(w.find("dd.age-cell span").text()).toBe("—");
+    } finally {
+      w.unmount();
     }
   });
 });

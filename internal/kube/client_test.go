@@ -1,6 +1,7 @@
 package kube
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +9,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // versionServer serves just enough of the API server for the reachability
@@ -101,5 +106,99 @@ func TestConnectFailureKeepsPreviousClient(t *testing.T) {
 	}
 	if got := c.CurrentContext(); got != "test" {
 		t.Fatalf("failed Connect changed the current context to %q", got)
+	}
+}
+
+func TestAgeFormattingAndClamping(t *testing.T) {
+	now := time.Date(2026, 6, 15, 12, 0, 0, 500_000_000, time.UTC)
+	if got := ageAt(metav1.Time{}, now); got != "" {
+		t.Errorf("ageAt(zero) = %q, want empty", got)
+	}
+	if got := ageAt(metav1.NewTime(now.Add(2*time.Minute)), now); got != "0s" {
+		t.Errorf("ageAt(future) = %q, want 0s", got)
+	}
+	cases := []struct {
+		name string
+		ts   time.Time
+		want string
+	}{
+		{"sub-second truncated matches formatTimestamp", time.Date(2026, 6, 15, 11, 59, 59, 900_000_000, time.UTC), "1s"},
+		{"exact 0s", now, "0s"},
+		{"59s upper bound", time.Date(2026, 6, 15, 11, 59, 1, 0, time.UTC), "59s"},
+		{"1m lower bound", time.Date(2026, 6, 15, 11, 59, 0, 0, time.UTC), "1m"},
+		{"59m upper bound", time.Date(2026, 6, 15, 11, 1, 0, 0, time.UTC), "59m"},
+		{"1h lower bound", time.Date(2026, 6, 15, 11, 0, 0, 0, time.UTC), "1h"},
+		{"23h upper bound", time.Date(2026, 6, 14, 13, 0, 0, 0, time.UTC), "23h"},
+		{"1d lower bound", time.Date(2026, 6, 14, 12, 0, 0, 0, time.UTC), "1d"},
+		{"multi-day", time.Date(2026, 6, 12, 0, 0, 0, 0, time.UTC), "3d"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ageAt(metav1.NewTime(tc.ts), now); got != tc.want {
+				t.Errorf("ageAt(%v, %v) = %q, want %q", tc.ts, now, got, tc.want)
+			}
+		})
+	}
+	if got := age(metav1.NewTime(time.Now().Add(2 * time.Minute))); got != "0s" {
+		t.Errorf("age(future) = %q, want 0s", got)
+	}
+}
+
+func TestFormatTimestamp(t *testing.T) {
+	if got := formatTimestamp(metav1.Time{}); got != "" {
+		t.Errorf("formatTimestamp(zero) = %q, want empty", got)
+	}
+	utc := time.Date(2026, 6, 15, 12, 34, 56, 0, time.UTC)
+	if got := formatTimestamp(metav1.NewTime(utc)); got != "2026-06-15T12:34:56Z" {
+		t.Errorf("formatTimestamp(utc) = %q, want 2026-06-15T12:34:56Z", got)
+	}
+	plus3 := time.FixedZone("UTC+3", 3*3600)
+	local := time.Date(2026, 6, 15, 15, 34, 56, 0, plus3)
+	if got := formatTimestamp(metav1.NewTime(local)); got != "2026-06-15T12:34:56Z" {
+		t.Errorf("formatTimestamp(UTC+3) = %q, want 2026-06-15T12:34:56Z", got)
+	}
+}
+
+func TestSummarisePodCreatedAt(t *testing.T) {
+	created := time.Now().Add(-3*time.Hour - 30*time.Minute).UTC().Truncate(time.Second)
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              "web-1",
+			Namespace:         "default",
+			CreationTimestamp: metav1.NewTime(created),
+		},
+	}
+	info := summarisePod(pod)
+	wantTS := created.Format(time.RFC3339)
+	if info.CreatedAt != wantTS {
+		t.Errorf("summarisePod CreatedAt = %q, want %q", info.CreatedAt, wantTS)
+	}
+
+	zeroPod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "zero", Namespace: "default"},
+	}
+	zeroInfo := summarisePod(zeroPod)
+	if zeroInfo.CreatedAt != "" {
+		t.Errorf("zero pod got CreatedAt=%q, want empty", zeroInfo.CreatedAt)
+	}
+}
+
+func TestClientPodPopulatesCreatedAt(t *testing.T) {
+	created := time.Now().Add(-5*time.Minute - 30*time.Second).UTC().Truncate(time.Second)
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              "api-1",
+			Namespace:         "default",
+			CreationTimestamp: metav1.NewTime(created),
+		},
+	}
+	c := newTestClient(pod)
+	detail, err := c.Pod(context.Background(), "default", "api-1")
+	if err != nil {
+		t.Fatalf("Pod() error: %v", err)
+	}
+	wantTS := created.Format(time.RFC3339)
+	if detail.CreatedAt != wantTS {
+		t.Errorf("Pod().CreatedAt = %q, want %q", detail.CreatedAt, wantTS)
 	}
 }

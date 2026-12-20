@@ -50,32 +50,38 @@ const { setConnection, setNamespace } = useStore();
 // panel-opening events exactly like the real component does.
 const PodListStub = defineComponent({
   name: "PodListStub",
+  props: { active: { type: Boolean, default: true } },
   emits: ["view-logs", "view-details", "view-yaml", "view-network-files"],
-  setup(_, { emit }) {
+  setup(props, { emit }) {
     return () =>
-      h("div", { class: "pod-list-stub" }, [
-        h(
-          "button",
-          {
-            onClick: () => emit("view-logs", { pod: "web", container: "app" }),
-          },
-          "open logs",
-        ),
-        h(
-          "button",
-          { onClick: () => emit("view-details", "web") },
-          "open details",
-        ),
-        h("button", { onClick: () => emit("view-yaml", "web") }, "open yaml"),
-        h(
-          "button",
-          {
-            onClick: () =>
-              emit("view-network-files", { pod: "web", container: "app" }),
-          },
-          "open files",
-        ),
-      ]);
+      h(
+        "div",
+        { class: "pod-list-stub", "data-active": String(props.active) },
+        [
+          h(
+            "button",
+            {
+              onClick: () =>
+                emit("view-logs", { pod: "web", container: "app" }),
+            },
+            "open logs",
+          ),
+          h(
+            "button",
+            { onClick: () => emit("view-details", "web") },
+            "open details",
+          ),
+          h("button", { onClick: () => emit("view-yaml", "web") }, "open yaml"),
+          h(
+            "button",
+            {
+              onClick: () =>
+                emit("view-network-files", { pod: "web", container: "app" }),
+            },
+            "open files",
+          ),
+        ],
+      );
   },
 });
 
@@ -229,6 +235,29 @@ describe("PodsView - reconnect reloads open pod panels", () => {
     expect(api.stopLogStream).toHaveBeenCalledWith("stream-1");
     expect(api.startLogStream).toHaveBeenCalledTimes(2);
     expect(w.findComponent(LogViewer).exists()).toBe(true);
+    w.unmount();
+  });
+});
+
+describe("PodsView - active prop forwarding", () => {
+  it("forwards active prop to PodList and PodDetail", async () => {
+    const w = mount(PodsView, {
+      props: { active: true },
+      attachTo: document.body,
+      global: { stubs },
+    });
+    await openPanel(w, "open details");
+    await nextTick();
+
+    expect(w.find(".pod-list-stub").attributes("data-active")).toBe("true");
+    expect(w.find("pod-detail-stub").attributes("active")).toBe("true");
+
+    await w.setProps({ active: false });
+    await nextTick();
+
+    expect(w.find(".pod-list-stub").attributes("data-active")).toBe("false");
+    expect(w.find("pod-detail-stub").attributes("active")).toBe("false");
+
     w.unmount();
   });
 });
