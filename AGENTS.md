@@ -70,6 +70,7 @@ frontend/src/
 3. **Safety for a real cluster.** Every write – create, update or delete of secrets, services, ingresses, cronjobs, deployments, namespaces and pods; workload restart, scale, rollback and delete – goes through an explicit confirmation (`Service.confirm` via Wails v3 `Dialog.Question()`) that automatically names the active cluster and its environment tag. Secret values are masked until revealed; binary values are never mangled.
 4. **Multi-cluster isolation & resilience.** All API calls are timeout-bounded (`Service.opCtx`, 30s) and `List` calls are capped (`listOptions`, 1000 items). Secret writes use `RetryOnConflict`. Separate kubeconfig files are never merged (avoiding context-name collisions). Switching clusters tears down previous watches and log streams while keeping port forwards alive per cluster; frontend views guard against stale in-flight responses (`loadSeq` / `connectionEpoch`) and reset open panels/modals/filters on cluster switch.
 5. **Sustainable simplicity.** Keep the architecture small and boring. Don't add a state library, a router or new abstractions for one-off needs.
+6. **Internal APIs, no backwards-compatibility cruft.** The Go backend (`Service` / `internal/kube`) and the Vue frontend are our own code, compiled and shipped together in a single desktop binary — we are not selling or versioning a public API. Backwards compatibility across internal DTOs, bindings or component props is **not** a goal: when changing a contract, replace the old field/prop cleanly and delete legacy leftovers, compatibility shims and dead fallbacks. Trust our own internal API outputs; do not add paranoid re-validation or defensive parsers in the frontend for data produced by our own Go backend. If an internal API output cannot be trusted, fix the producer to make it trustworthy instead of papering over it on the consumer.
 
 ## Conventions
 
@@ -90,6 +91,7 @@ frontend/src/
 ### Testing
 
 - Tests are required when you add a function, method or behaviour or change existing logic. Include or update tests.
+- Keep tests concise and focused on real user-visible behaviour and genuine edge cases, not contrived impossible inputs or repetitive setup boilerplate.
 - Run `go test ./...` and `cd frontend && npm test` before marking work done.
 
 ### Code Style
@@ -100,6 +102,7 @@ frontend/src/
 ## Guardrails
 
 - Do **not** import Wails into `internal/kube`.
+- Do **not** preserve obsolete internal DTO fields, props, shims or fallbacks for "backwards compatibility", and do **not** defensively re-validate trusted outputs from our own Go backend.
 - Do **not** widen write capabilities beyond the current set (secrets, services, ingresses, cronjobs, deployments, workloads, namespaces, pods) without an explicit confirmation flow.
 - Do **not** regress accessibility (unlabelled controls, glued screen-reader labels, focus loss, colour-only signalling, chatty/duplicated announcements).
 - Verify changes build: `go vet ./...`, `go test ./...`, `go build ./...`, and `cd frontend && npm test && npm run build`.
