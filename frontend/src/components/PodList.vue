@@ -4,9 +4,15 @@ import { api } from "../api.js";
 import { useWatch, watchAnnouncement } from "../useWatch.js";
 import { useStore } from "../store.js";
 import { useActionMenu } from "../useActionMenu.js";
+import { useAgeClock } from "../useAgeClock.js";
 import InlineButton from "./InlineButton.vue";
+import LiveAge from "./LiveAge.vue";
 import { phaseBadgeClass } from "../statusClasses.js";
 const { state, announce } = useStore();
+
+const props = defineProps({
+  active: { type: Boolean, default: true },
+});
 
 const emit = defineEmits([
   "view-logs",
@@ -124,6 +130,12 @@ const filtered = computed(() => {
       (p.node || "").toLowerCase().includes(q),
   );
 });
+
+const ageClock = useAgeClock(
+  () => filtered.value.map((p) => p.createdAt),
+  () =>
+    props.active && Boolean(state.namespace) && !loading.value && !error.value,
+);
 
 // Opening logs: with a single container, stream it straight away; with several,
 // reveal an inline chooser and move focus to the first container button.
@@ -379,7 +391,9 @@ defineExpose({ load });
                   }}</span>
                 </td>
                 <td>{{ pod.restarts }}</td>
-                <td>{{ pod.age }}</td>
+                <td class="text-nowrap age-cell">
+                  <LiveAge :created-at="pod.createdAt" :clock="ageClock" />
+                </td>
                 <td class="small text-body-secondary">
                   {{ pod.owner || "-" }}
                 </td>

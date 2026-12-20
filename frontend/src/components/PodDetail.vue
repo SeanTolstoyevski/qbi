@@ -3,14 +3,17 @@ import { ref, watch, computed } from "vue";
 import { api } from "../api.js";
 import { useStore } from "../store.js";
 import { useReturnFocus } from "../useReturnFocus.js";
+import { useAgeClock } from "../useAgeClock.js";
 import PanelHeader from "./PanelHeader.vue";
 import PortForwardPanel from "./PortForwardPanel.vue";
+import LiveAge from "./LiveAge.vue";
 import { phaseBadgeClass, containerReadyBadgeClass } from "../statusClasses.js";
 
 const props = defineProps({
   namespace: { type: String, required: true },
   pod: { type: String, required: true },
   opener: { type: Object, default: null },
+  active: { type: Boolean, default: true },
 });
 
 const emit = defineEmits(["close"]);
@@ -51,6 +54,11 @@ async function load() {
 }
 
 const labelPairs = (labels) => Object.entries(labels || {});
+
+const ageClock = useAgeClock(
+  () => (detail.value?.createdAt ? [detail.value.createdAt] : []),
+  () => props.active && !loading.value && !error.value && Boolean(detail.value),
+);
 
 function containerBad(c) {
   return !c.ready || (c.state === "Waiting" && c.stateReason);
@@ -147,7 +155,9 @@ watch(() => [props.namespace, props.pod], load, { immediate: true });
           <template v-else>—</template>
         </dd>
         <dt class="col-sm-4">Age</dt>
-        <dd class="col-sm-8">{{ detail.age }}</dd>
+        <dd class="col-sm-8 age-cell">
+          <LiveAge :created-at="detail.createdAt" :clock="ageClock" />
+        </dd>
       </dl>
 
       <h3 class="h6">Containers</h3>

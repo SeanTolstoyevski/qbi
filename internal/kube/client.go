@@ -351,7 +351,7 @@ func (c *Client) Pod(ctx context.Context, namespace, name string) (PodDetail, er
 		HostIP:      p.Status.HostIP,
 		ServiceAcct: p.Spec.ServiceAccountName,
 		QOSClass:    string(p.Status.QOSClass),
-		Age:         age(p.CreationTimestamp),
+		CreatedAt:   formatTimestamp(p.CreationTimestamp),
 		Labels:      p.Labels,
 	}
 
@@ -505,19 +505,36 @@ func summarisePod(p *corev1.Pod) PodInfo {
 		Phase:      string(p.Status.Phase),
 		Ready:      fmt.Sprintf("%d/%d", ready, total),
 		Restarts:   restarts,
-		Age:        age(p.CreationTimestamp),
+		CreatedAt:  formatTimestamp(p.CreationTimestamp),
 		Node:       p.Spec.NodeName,
 		Owner:      owner,
 		Containers: containers,
 	}
 }
 
-// age renders a compact human-readable duration since t (e.g. "3d", "5m").
-func age(t metav1.Time) string {
+// formatTimestamp formats a Kubernetes timestamp as RFC3339 UTC, or "" when zero.
+func formatTimestamp(t metav1.Time) string {
 	if t.IsZero() {
 		return ""
 	}
-	d := time.Since(t.Time)
+	return t.UTC().Format(time.RFC3339)
+}
+
+// age renders a compact human-readable duration since t (e.g. "3d", "5m").
+func age(t metav1.Time) string {
+	return ageAt(t, time.Now())
+}
+
+// ageAt renders age(t) relative to now, truncating t to whole seconds to match
+// formatTimestamp (and Kubernetes' RFC3339 metav1.Time wire format).
+func ageAt(t metav1.Time, now time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	d := now.Sub(t.UTC().Truncate(time.Second))
+	if d < 0 {
+		d = 0
+	}
 	switch {
 	case d < time.Minute:
 		return fmt.Sprintf("%ds", int(d.Seconds()))

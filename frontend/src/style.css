@@ -874,3 +874,8 @@ tbody tr:hover .copy-inline,
 .qbi-doc th {
   font-weight: 600;
 }
+
+/* Tabular figures keep live-updating age digits from shifting column width. */
+.age-cell {
+  font-variant-numeric: tabular-nums;
+}
